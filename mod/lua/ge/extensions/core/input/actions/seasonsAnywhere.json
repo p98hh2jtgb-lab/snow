@@ -1,0 +1,50 @@
+{
+  "seasonsAnywhere_spring": {
+    "cat": "gameplay",
+    "order": 1,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.select('spring') end",
+    "title": "Seasons Anywhere: Spring",
+    "desc": "Season selector: spring"
+  },
+  "seasonsAnywhere_summer": {
+    "cat": "gameplay",
+    "order": 2,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.select('summer') end",
+    "title": "Seasons Anywhere: Summer",
+    "desc": "Season selector: summer"
+  },
+  "seasonsAnywhere_autumn": {
+    "cat": "gameplay",
+    "order": 3,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.select('autumn') end",
+    "title": "Seasons Anywhere: Autumn",
+    "desc": "Season selector: autumn"
+  },
+  "seasonsAnywhere_winter": {
+    "cat": "gameplay",
+    "order": 4,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.select('winter') end",
+    "title": "Seasons Anywhere: Winter",
+    "desc": "Season selector: winter"
+  },
+  "seasonsAnywhere_off": {
+    "cat": "gameplay",
+    "order": 5,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.select('off') end",
+    "title": "Seasons Anywhere: Off",
+    "desc": "Season selector: off"
+  },
+  "seasonsAnywhere_next": {
+    "cat": "gameplay",
+    "order": 6,
+    "ctx": "tlua",
+    "onDown": "if extensions.seasonsAnywhere then extensions.seasonsAnywhere.next() end",
+    "title": "Seasons Anywhere: Next",
+    "desc": "Season selector: next"
+  }
+}

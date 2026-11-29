@@ -1,0 +1,17 @@
+{
+  "domElement": "<seasons-anywhere></seasons-anywhere>",
+  "name": "Seasons Anywhere!",
+  "types": [
+    "ui.apps.categories.utility"
+  ],
+  "description": "Seasonal foliage preview and optional Snow Anywhere integration",
+  "css": {
+    "left": "20px",
+    "top": "120px",
+    "width": "360px",
+    "height": "165px"
+  },
+  "directive": "seasonsAnywhere",
+  "category": "Environment",
+  "interactive": "yes"
+}
