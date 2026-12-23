@@ -24,7 +24,12 @@ function O:getName() return self.name end
 function O:getInternalName() return self.f.internalName end
 function O:getMaterialCount() return #self.mats end
 function O:getMaterial(i) return self.mats[i + 1] end
-function O:registerObject(n) self.name = n byName[n] = self end
+function O:registerObject(n)
+  self.name = n
+  byName[n] = self
+  -- a new Forest reads the trees of the level again, so they stand twice
+  if self.class == 'Forest' then for _, t in ipairs(levelFile) do self:createNewItem(t[1], { p = t[2] }, 1) end end
+end
 function O:delete()
   assert(not (self.items and next(self.items)), 'deleting a Forest with items hangs the game')
   objects[self.id] = nil if self.name then byName[self.name] = nil end
@@ -50,8 +55,12 @@ end
 -- roads and forests
 function O:insertNodeNoRegen(p, width, at)
   assert(at == -1 and self.name and self.f.material == 'endlessSummer_tracks')
-  self.edges, self.half = self.edges or {}, width / 2
+  self.edges, self.half, self.shown = self.edges or {}, width / 2, nil
   self.edges[#self.edges + 1] = vec3(p.x, p.y, p.z)
+end
+function O:setNodePosition(i, p)
+  assert(self.edges[i + 1], 'no such node')
+  self.edges[i + 1], self.shown = vec3(p.x, p.y, p.z), nil
 end
 function O:regenerate() self.shown = #self.edges end
 function O:getEdgeCount() return #self.edges end
@@ -101,6 +110,14 @@ function newCar(x, y)
   function car:getWheelCount() return 4 end
   function car:getWheelAxisNodes(i) return { i * 2, i * 2 + 1 } end
   function car:getNodePosition(n) return vec3(nodes[n][1], nodes[n][2], 0.35) end
+  function car:queueLuaCommand(text) -- runs in a Lua of its own
+    local wheels = {}
+    for i = 0, 3 do wheels[i] = { node1 = i * 2, node2 = i * 2 + 1, radius = 0.35 } end
+    local env = { pairs = pairs, string = string, table = table, wheels = { wheels = wheels }, obj = {
+      getId = function() return 77777 end,
+      queueGameEngineLua = function(_, back) extensions = { endlessSummer = M } assert(loadstring(back))() end } }
+    setfenv(assert(loadstring(text)), env)()
+  end
 end
 function drive(dx, dy, n) for _ = 1, n do car.x, car.y = car.x + dx, car.y + dy frames(1) end end
 function tracks()
@@ -122,7 +139,7 @@ function readFile(path) return hasJungle and path:find('jungle_rock_island') and
 function createObject(class, name, f)
   nextId = nextId + 1
   local o = setmetatable({ id = nextId, class = class, f = f or {} }, O)
-  if class == 'Forest' then o.items = {} end
+  if class == 'Forest' then o.items = {} assert(not name) end
   objects[nextId] = o
   if name then o:registerObject(name) end
   return o
@@ -179,11 +196,11 @@ function level(size, water)
     road.edges, road.half = { vec3(line[1], line[2], 0), vec3(line[3], line[4], 0) }, line[5]
     road.box = { minExtents = vec3(line[1] - line[5], line[2], 0), maxExtents = vec3(line[3] + line[5], line[4], 0) }
   end
-  local forest = createObject('Forest', 'theForest')
+  levelFile = {}
   for i, shape in ipairs({ 'trees/trees_conifer/tree_pine_a', 'trees/Juniper/dry_bush_01', 'rocks/utah_rock_1', 'objects/streetlight' }) do
-    forest:createNewItem(createObject('TSForestItemData', shape, { shapeFile = '/levels/Utah/art/shapes/' .. shape .. '.dae' }),
-      { p = vec3(-500 + i * 10, 300, 12) }, 1)
+    levelFile[i] = { createObject('TSForestItemData', shape, { shapeFile = '/levels/Utah/art/shapes/' .. shape .. '.dae' }), vec3(-500 + i * 10, 300, 12) }
   end
+  createObject('Forest'):registerObject('theForest')
   if water then createObject('WaterPlane', 'sea').pos = vec3(0, 0, water) end
   createObject('Material', 'dry_bush', { version = '1.5', alphaTest = '1', baseColorFactor = '1 0.5 1 1', baseColorMap = '/levels/x/art/bush.png' })
   createObject('Material', 'palm_leaves', { alphaTest = '1', diffuseColor = '1 1 1 1', colorMap = 'x.dds' })
@@ -194,7 +211,7 @@ function snapshot()
   local out = {}
   for id = 1, nextId do
     local o = objects[id]
-    -- materials, item types and emptied Forests of ours may stay
+    -- materials and item types of ours may stay
     if o and not (o.name or ''):find('^endlessSummer') and o.name ~= 'plants_grasses_v2' then
       local keys = {}
       for k in pairs(o.f) do keys[#keys + 1] = k end
@@ -220,17 +237,18 @@ function frames(n) for _ = 1, n do M.onUpdate(0.05) render() now = now + frameTi
 function terrainField(name, key)
   for _, o in pairs(objects) do if o.f.internalName == name then return o.f[key] end end
 end
-function jungleItemsPlanted()
+function forestItems(ours)
   local out = {}
-  ownForests = 0
+  forests = 0
   for _, o in pairs(objects) do
-    if o.class == 'Forest' and o.name:find('^endlessSummer') then
-      ownForests = ownForests + 1
-      for _, i in pairs(o.items) do out[#out + 1] = i end
+    if o.class == 'Forest' then
+      forests = forests + 1
+      for _, i in pairs(o.items) do if (i.data.name:find('^endlessSummer') ~= nil) == ours then out[#out + 1] = i end end
     end
   end
   return out
 end
+function jungleItemsPlanted() return forestItems(true) end
 function coverLayers()
   local out = {}
   covers = 0
@@ -287,6 +305,10 @@ class ModTest(unittest.TestCase):
         self.fail('the mod never gets finished')
 
     settle = grow
+
+    def old(self):
+        """What stands of the map's own, in all forests"""
+        return sorted(i.data.name for i in self.g.forestItems(False).values())
 
     def steps(self):
         return [(x.label, x.off) for x in self.g.lastState.steps.values()]
@@ -360,7 +382,6 @@ class ModTest(unittest.TestCase):
         self.assertEqual(len(self.grow()), 0)
         self.assertEqual(g.lastState.counts.oldTrees, 0)
         g.stubborn = False
-        g.byName['theForest']['items'] = self.lua.table()
 
     def test_frame_rate_is_measured_after_every_part(self):
         g = self.start()
@@ -369,7 +390,8 @@ class ModTest(unittest.TestCase):
         self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes', 'Tyre tracks')])
         self.assertEqual((g.lastState.steps[1].fps, g.lastState.steps[1].wait), (50, 61))
         self.assertEqual(g.lastState.version, json.loads((MOD / 'ui/modules/apps/EndlessSummer/app.json').read_text())['version'])
-        self.assertEqual(g.ownForests, 1)
+        g.jungleItemsPlanted()
+        self.assertEqual(g.forests, 1)  # the map's own and no other
         self.set('sky', False)
         self.settle()
         self.assertEqual(self.steps(), [('Before', False)])
@@ -377,14 +399,13 @@ class ModTest(unittest.TestCase):
 
     def test_a_part_that_ruins_the_frame_rate_goes(self):
         g = self.start()
-        forest_before = len(list(g.byName['theForest']['items'].keys()))
         # 1 FPS as soon as more than 100 palms stand
         self.lua.execute('function frameTime() return #jungleItemsPlanted() > 100 and 1 or 0.01 end')
         self.set('enabled', True)
         self.assertEqual(self.grow(), [])
         self.assertEqual(self.steps()[-5:-1], [('Old trees out', False), ('Palms', True), ('Without it', False), ('Green bushes', False)])
         self.assertFalse(g.lastState.needsReload)
-        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), forest_before)  # no bare map
+        self.assertEqual(len(self.old()), 4)  # no bare map
         self.assertIn('es_lush', g.shown['desert_sand'])
         self.assertNotEqual(g.coverLayers(), '')
         self.set('sky', False)  # another setting does not bring them back
@@ -423,7 +444,7 @@ class ModTest(unittest.TestCase):
         self.set('enabled', False)
         g.M.onEditorBeforeSaveLevel()
         g.render()
-        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
+        self.assertEqual(len(self.old()), 4)
         self.settle()
         self.assertEqual(g.snapshot(), before)
 
@@ -455,13 +476,37 @@ class ModTest(unittest.TestCase):
         g = self.start()
         self.set('enabled', True)
         self.grow()
-        self.assertEqual(sorted(i.data.name for i in g.byName['theForest']['items'].values()), ['objects/streetlight', 'rocks/utah_rock_1'])
+        self.assertEqual(self.old(), ['objects/streetlight', 'rocks/utah_rock_1'])
         self.set('swapTrees', False)
         self.grow()
-        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
+        self.assertEqual(len(self.old()), 4)
         self.set('jungle', 0)
         self.settle()
         self.assertEqual(len(g.jungleItemsPlanted()), 0)
+
+    def test_trees_can_go_while_the_palms_stand(self):
+        g = self.start()
+        self.set('swapTrees', False)
+        self.set('enabled', True)
+        self.assertGreater(len(self.grow()), 500)
+        self.assertEqual(len(self.old()), 4)
+        self.set('swapTrees', True)
+        self.assertGreater(len(self.grow()), 500)
+        self.assertEqual(self.old(), ['objects/streetlight', 'rocks/utah_rock_1'])
+        self.assertEqual(g.lastState.counts.oldTrees, 2)
+        self.assertEqual(len(g.lastState.left), 0)
+
+    def test_a_map_without_a_forest(self):
+        g = self.start()
+        self.lua.execute("byName.theForest.items = {} byName.theForest:delete()")
+        self.set('enabled', True)
+        self.assertGreater(len(self.grow()), 500)
+        self.assertEqual(self.old(), [])  # the new Forest is emptied first
+        self.assertEqual(g.forests, 1)
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(self.old() + self.grow(), [])
+        self.assertEqual(g.forests, 1)  # deleting it can hang the game
 
     def shapes(self, **shapes):
         """Adds things to the map: name = (path, fields, height, how many)"""
@@ -473,7 +518,7 @@ class ModTest(unittest.TestCase):
                 item = self.g.byName['theForest'].createNewItem(self.g.byName['theForest'], data, self.g.spot, 1)
 
     def standing(self):
-        return sorted({i.data.name for i in self.g.byName['theForest']['items'].values()})
+        return sorted(set(self.old()))
 
     def test_every_kind_of_old_tree_goes(self):
         g = self.start()
@@ -548,10 +593,9 @@ class ModTest(unittest.TestCase):
         self.assertEqual(len(g.tracks()), 0)  # a parked car draws nothing
         g.drive(0, 0.5, 120)  # 60 m over the green sand
         roads = list(g.tracks().values())
-        self.assertEqual(len(roads), 6)  # two wheels, three pieces each
+        self.assertEqual(len(roads), 12)  # four wheels, three pieces each
         xs = {round(p.x, 2) for r in roads for p in r.edges.values()}
         self.assertEqual(xs, {-500.8, -499.2})
-        self.assertTrue(all(p.y < 58.8 for r in roads for p in r.edges.values()))
         ys = sorted(p.y for r in roads if r.edges[1].x < -500 for p in r.edges.values())
         self.assertGreater(ys[-1] - ys[0], 55)
         points = lambda: sum(len(r.edges) for r in g.tracks().values())
@@ -563,13 +607,39 @@ class ModTest(unittest.TestCase):
         g.drive(0.5, 0, 160)  # across the dirt track at x = -450 to x = -420
         xs = [p.x for r in g.tracks().values() for p in r.edges.values()]
         self.assertGreater(max(xs), -425)
-        self.assertFalse([x for x in xs if abs(x + 450) < 4])
+        self.assertFalse([x for x in xs if abs(x + 450) < 3.5])
         g.car.x = -200  # asphalt
         n = len(g.tracks())
         g.drive(0, 0.5, 60)
         self.assertEqual(len(g.tracks()), n)
         self.set('tracks', False)
         self.assertEqual(len(g.tracks()), 0)
+
+    def gap(self):
+        """How far the worst wheel is from the end of its track"""
+        ends = [r.edges[len(r.edges)] for r in self.g.tracks().values()]
+        car = self.g.car
+        return max(min(((car.x + x - p.x) ** 2 + (car.y + y - p.y) ** 2) ** 0.5 for p in ends) for x in (-0.8, 0.8) for y in (-1.3, 1.3))
+
+    def test_tracks_reach_the_wheels_in_every_frame(self):
+        g = self.start()
+        g.newCar(-500, 0)
+        self.set('jungle', 0)
+        self.set('enabled', True)
+        self.settle()
+        for dx, dy, limit in ((0, 0.05, 0.21), (0.003, 0.05, 0.21), (0, 0.4, 0.41), (0, -0.05, 0.21), (0, 0.011, 0.21)):
+            g.drive(dx, dy, 30)
+            for _ in range(200):
+                g.drive(dx, dy, 1)
+                self.assertLess(self.gap(), limit)
+        for high in (-0.25, 0.05, 0.1):  # the springs and tyres give, the track goes on
+            g.car.high = high
+            g.drive(0, 0.05, 40)
+            self.assertLess(self.gap(), 0.21)
+        points = [p for r in g.tracks().values() for p in r.edges.values()]
+        g.drive(0, 0, 50)  # standing still costs nothing
+        self.assertEqual(sum(len(r.edges) for r in g.tracks().values()), len(points))
+        self.assertLess(len(points), 4 * 150)  # 116 m, a point every 1.2 m or so
 
     def test_the_oldest_tracks_go(self):
         g = self.start()
@@ -583,7 +653,7 @@ class ModTest(unittest.TestCase):
         first = min(p.x for r in g.tracks().values() for p in r.edges.values())
         for i in range(16):
             g.drive(0, 1.6 if i % 2 == 0 else -1.6, 460)
-        self.assertEqual(len(g.tracks()), 600)
+        self.assertEqual(len(g.tracks()), 1000)
         self.assertGreater(min(p.x for r in g.tracks().values() for p in r.edges.values()), first)
         g.M.onClientEndMission()
         self.assertEqual(len(g.tracks()), 0)

@@ -24,7 +24,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '0.5'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '0.6'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -725,6 +725,9 @@ end
 local function note(label, fps, off)
   local ok, wait = pcall(function() return VariableRegistry.get('$fps::waitForGPU', -1) end)
   wait = ok and tonumber(wait) or -1
+  for i = #steps, 1, -1 do
+    if steps[i].label == label and label ~= 'Without it' then table.remove(steps, i) end -- measured again after quick clicks
+  end
   steps[#steps + 1] = { label = label, fps = math.floor(fps + 0.5), wait = wait >= 15 and math.floor(wait + 0.5) or nil, off = off or false }
   log('I', TAG, string.format('%s: %.1f FPS, %.1f ms waiting for the graphics card, video memory %s%s',
     label, fps, wait, videoMemory(), off and ', too slow, switched off' or ''))
@@ -872,6 +875,7 @@ function M.report()
 end
 
 M.requestState = sendState
+M.wheelSizes = tracks.wheelSizes -- the car answers here
 
 -- hooks ---------------------------------------------------------------------------------------
 

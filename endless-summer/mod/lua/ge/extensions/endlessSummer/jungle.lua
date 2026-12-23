@@ -1,9 +1,10 @@
 -- Endless Summer, the jungle: palms and tropical bushes over the whole map.
 --
--- The plants are the game's own, from Jungle Rock Island, used by path. They go into one Forest
--- object of our own, so the map's forest file is never touched. (Up to 0.3 there was one Forest per map tile,
--- 64 and more. The game ran at 1 FPS with the jungle and at 14 after it was gone, probably because of them.) The map's own trees and bushes
--- are taken out of its forest while the jungle is on and put back afterwards.
+-- The plants are the game's own, from Jungle Rock Island, used by path. They stand in the map's own Forest object
+-- and leave it before the map is saved. Not in one of our own: a new Forest seems to load all trees of the map from
+-- its files. In 0.5 that left the old trees standing twice, so one of each was still there when they were taken out.
+-- (Up to 0.3 there were 64 and more such Forests: 1 FPS and no video memory left.) The map's own trees and bushes
+-- are taken out while the jungle is on and put back afterwards.
 --
 -- All of it runs in a coroutine that uses a few milliseconds per frame, nearest tiles first.
 
@@ -57,7 +58,8 @@ local PLANTS = {
 local tasks = {}             -- the work to do, in order: { kind, co = coroutine }
 local frameStart = 0
 local swapped = {}           -- the map's own plants we took out: { forest = id, item } or { static = id, collision }
-local made = {}              -- the items in our Forest
+local made = {}              -- our plants, items of the forest `home`
+local home = nil             -- id
 local hurry = false          -- no pauses: the level or the Lua state goes away
 local materialsLoaded = false
 
@@ -300,7 +302,7 @@ local function takeOldPlants()
   local kinds, stuck = {}, 0
   M.left = {}
   for _, forest in ipairs(objectsOf('Forest')) do
-    if forest:getName() ~= FOREST then stuck = stuck + takeForest(forest, kinds) end
+    stuck = stuck + takeForest(forest, kinds)
   end
   takeStatics()
   redraw()
@@ -339,15 +341,22 @@ local function oldSpots(limit)
   return tiles
 end
 
-local function ourForest()
-  local forest = scenetree.findObject(FOREST)
+-- The forest to plant in: the map's own, or a new one when it has none
+local function findHome()
+  local forest = home and scenetree.findObjectById(home) or objectsOf('Forest')[1]
   if not forest then
     forest = createObject('Forest')
     forest.canSave = false
     forest:registerObject(FOREST)
     scenetree.MissionGroup:addObject(forest)
+    local data = forest:getData()
+    for _, item in ipairs(data:getItems()) do -- what it brought along is not on the map
+      data:removeItem(item)
+      changed()
+    end
   end
-  return forest
+  home = forest:getId()
+  return forest:getData()
 end
 
 -- opts: level 1-3, kinds = { [terrain material index] = chance to plant there }
@@ -432,7 +441,7 @@ local function grow(opts)
     end
 
     if #spots > 0 then
-      local data = ourForest():getData()
+      local data = findHome()
       for _, s in ipairs(spots) do
         local group = PLANTS[s[4]]
         local plant = pick(group)
@@ -455,10 +464,10 @@ local function grow(opts)
 end
 
 -- Both ways back can be broken off and started again at any time.
--- The emptied Forest stays and is used again: deleting one whose trunks still collide can hang the game.
+-- A Forest of our own stays: deleting one whose trunks still collide can hang the game.
 local function removePalms()
   local any = #made > 0
-  local forest = scenetree.findObject(FOREST)
+  local forest = home and scenetree.findObjectById(home)
   local data = forest and forest:getData()
   while #made > 0 do
     local item = table.remove(made)
@@ -536,6 +545,6 @@ function M.leave()
   hurry = false
 end
 
-function M.onLevelEnd() materialsLoaded = false end
+function M.onLevelEnd() materialsLoaded, home = false, nil end
 
 return M
