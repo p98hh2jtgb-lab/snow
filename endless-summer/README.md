@@ -4,16 +4,23 @@ BeamNG.drive mod that turns any map into a green summer jungle or a golden autum
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island, the autumn trees from East Coast USA. They are used by path, not copied into the mod.
 
-**Status: 1.7, the jump, the eight bridges, the new panel and its key not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod, and put placed bridges back.
+**Status: 1.8, its new parts not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). The jump of 1.7 works in the game. 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod, and put placed bridges back.
 
-New in 1.7, **the big jump** over trains or lorries that stand side by side above lava:
+New in 1.8, all of it for **the big jump**:
 
-1. Stop at the edge of a cliff, with the nose of the car where you want to jump. Flat ground works too.
-2. Open the page **Jump** and press **Build it here**. The mod measures the ground behind and ahead of the car and builds everything to fit: a smooth run-up of up to 260 m, the ramp at the edge, the trains, the lava below, and a landing that slopes away under the car. Trees and rocks of the forest in the way are taken out for as long as the jump stands.
-3. The car stands on the start line now. **Speed you need** is in the panel and on the sign before the ramp.
+- **The start is where the car stands** when you press **Build it here**, and the jump goes where its nose points. The car is not taken anywhere else. With a cliff far enough ahead (some 80 to 400 m, depending on the number of trains) the ramp ends at its edge. When the edge is nearer, the run-up goes out over it on pillars.
+- **Hard ground after the jump**, downhill to the bottom: some 40 m of earth to come down on, then waves, stones, slanting humps, mud holes, logs, ledges and ruts, each harder than the last, 290 m at least. Banks with boulders on both sides, a chequered line at the end.
+- **The slow motion lasts 2 seconds** from the take-off, on your clock and not on that of the game. **It lasts** sets it from 1 to 15 seconds.
+- **Repair cars at the start** (on by default): a broken car that comes to the green cross at the START is repaired in a column of green light with sparks, and rolls on as fast as it came.
+
+Since 1.7, **the big jump** over trains or lorries that stand side by side above lava:
+
+1. Stop where the start should be, with the nose of the car where you want to jump. Flat ground works too.
+2. Open the page **Jump** and press **Build it here**. The mod measures the ground ahead of the car and builds everything to fit: a smooth run-up, the ramp, the trains, the lava below, and the way down. Trees and rocks of the forest in the way are taken out for as long as the jump stands.
+3. **Speed you need** is in the panel and on the sign before the ramp.
 
 - **How many**: 2 to 12. The more, the longer the gap and the faster you have to be.
-- **Slow motion in the air**: from the ramp to the landing. A speed you choose yourself in the meantime stays.
+- **Slow motion in the air**: how slow. A speed you choose yourself in the meantime stays.
 - **Ring of fire**: above the train in the middle. It is solid, so hit the middle of it.
 - After a jump the metres stand on the screen in big letters, also while the panel is hidden. Signs along the landing show them too.
 - **Car to the start** puts the car back and repairs it, for the next take. **Take it away** removes the jump.
@@ -101,7 +108,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 1.7**.
+3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 1.8**.
 
 Numpad 5 shows and hides the panel. A key that switches the summer on and off can be bound under Options > Controls > Gameplay.
 
@@ -121,7 +128,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - Lava glows in the picture but gives no light to the banks at night. Cars float and sink in it as in water.
 - The new surface of the bridge lies 3 to 4 cm above the old one, so there is a small edge at both ends. Everything on it is solid. The pillars of the old bridge keep their look, they can show between the new arches or legs.
 - Bridges painted with the forest brush of the editor are not remembered, and a bridge from a mod only comes back while that mod is installed.
-- The jump needs a car that reaches the speed on the sign within its run-up. Buildings and things that do not belong to a forest are not taken out of the way.
+- The jump needs a car that reaches the speed on the sign within its run-up of 110 to 400 m. A slower car can take a run from behind the start. Buildings and things that do not belong to a forest are not taken out of the way.
 - Trunks stop a car, bushes do not.
 - With **Autumn trees replace old** off, the map's own trees turn golden near the camera and stay green far away.
 

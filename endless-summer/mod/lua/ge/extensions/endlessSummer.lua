@@ -38,7 +38,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.7'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.8'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -66,6 +66,8 @@ local DEFAULTS = {
   jump = 0,         -- the big jump at the place the player chose: 0 none, 1 over trains, 2 over lorries (endlessSummer/jump.lua)
   jumpCount = 6,    -- over how many
   slow = 2,         -- slow motion in the air: 0 none, 1 half the speed, 2 a quarter, 3 an eighth
+  slowTime = 2,     -- for how many seconds from the take-off
+  mend = true,      -- a broken car that comes to the START is repaired (endlessSummer/repair.lua)
   ring = false,     -- a ring of fire above them
   keep = true,      -- bridges the player placed are remembered and put back (endlessSummer/placed.lua), also with the summer off
   tracks = true,    -- tyre tracks on the green ground
@@ -895,7 +897,7 @@ function leap.key()
   local at = jumpSpot()
   return settings.jump > 0 and at and string.format('%d %d %s %.2f %.2f %.2f %.4f %.4f', settings.jump, settings.jumpCount, tostring(settings.ring), at[1], at[2], at[3], at[4], at[5])
 end
-function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring) end
+function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring, settings.mend) end
 function leap.revert(leaving) jump.stop(leaving) end
 
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
@@ -1070,8 +1072,9 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8, jump = 2, jumpCount = 12, slow = 3 }
-local function clampLevel(key, value) return math.max((key == 'season' or key == 'jumpCount') and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8, jump = 2, jumpCount = 12, slow = 3, slowTime = 15 }
+local LOWEST = { season = 1, jumpCount = 1, slowTime = 1 }
+local function clampLevel(key, value) return math.max(LOWEST[key] or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
@@ -1108,7 +1111,7 @@ function M.set(key, value)
   sendState()
 end
 
--- The button "Build it here": the car stands at the edge, its nose shows the way
+-- The button "Build it here": the start is where the car stands, its nose shows the way
 function M.jumpHere()
   local car = levelLoaded() and be:getPlayerVehicle(0)
   if not car then
@@ -1118,7 +1121,7 @@ function M.jumpHere()
   local p, d = car:getPosition(), car:getDirectionVector()
   local l = math.sqrt(d.x * d.x + d.y * d.y)
   if jump.busy or l < 0.1 then return end
-  if jump.isOn(p) then -- it stands already, and the car is on it
+  if jump.isOn(p) then -- the car would fall
     jump.problem = jump.HERE
     return sendState()
   end
@@ -1131,6 +1134,12 @@ end
 
 -- The button "Car to the start"
 function M.jumpStart() attempt('jump', jump.toStart) end
+
+-- From the car at the START of the jump: it is broken
+function M.repair(id)
+  local car = be:getPlayerVehicle(0)
+  if car and car:getId() == id and active.jump and settings.mend then attempt('repair', jump.repair, car) end
+end
 
 -- The button "Forget them": the bridges placed on this map are not put back any more
 function M.forget()
@@ -1194,7 +1203,7 @@ function M.report()
   log('I', TAG, 'bridge: ' .. (at and string.format('chosen at %.1f %.1f %.1f, ', at[1], at[2], at[3]) or 'none chosen, ')
     .. (info and string.format('design %d, %d m, %d arches, %d lamps', settings.bridge, info.length, info.arches, info.lamps) or bridge.problem or 'as it is'))
   local j = jump.info
-  log('I', TAG, 'jump: ' .. (j and string.format('%d x kind %d, gap %d m, %d km/h, run-up %d m, %d m above the ground, best %s', settings.jumpCount, settings.jump, j.gap, j.speed, j.run, j.high, tostring(j.best))
+  log('I', TAG, 'jump: ' .. (j and string.format('%d x kind %d, gap %d m, %d km/h, run-up %d m, %d m above the ground, then %d m of hard ground, %d m down, best %s', settings.jumpCount, settings.jump, j.gap, j.speed, j.run, j.high, j.long, j.down, tostring(j.best))
     or jump.problem or jumpSpot() and 'a place is chosen' or 'none'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
@@ -1268,7 +1277,7 @@ function M.onUpdate(dtReal)
     sendState()
   end
   if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
-  if active.jump and not jumpBroken then jumpBroken = not attempt('jump', jump.watch, dtReal, settings.slow) end
+  if active.jump and not jumpBroken then jumpBroken = not attempt('jump', jump.watch, dtReal, settings.slow, settings.slowTime, settings.mend) end
   if jump.changed then
     jump.changed = false
     sendState()
@@ -1308,7 +1317,7 @@ end
 function M.onVehicleSpawned(id) water.onVehicleSpawned(scenetree.findObjectById(id)) end
 function M.onVehicleResetted(id)
   local car = be:getPlayerVehicle(0)
-  if car and car:getId() == id then jump.onVehicleReset() end
+  if car and car:getId() == id then jump.onVehicleReset(car) end
 end
 function M.onClientEndMission()
   revertAll(true)

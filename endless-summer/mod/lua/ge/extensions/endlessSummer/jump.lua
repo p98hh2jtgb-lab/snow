@@ -1,21 +1,23 @@
 -- Endless Summer: the big jump, over trains or lorries that stand side by side above lava.
 --
--- The player stops at the edge of a cliff with the nose of the car where he wants to jump. From there the ground is measured
--- with rays, behind the car and ahead of it, and the whole scene is built to fit: a smooth run-up over the rough ground, the
--- ramp at the edge, the trains, and a landing that slopes away under the flying car and leads down to the ground. How long the gap
--- is follows from the number of trains, the speed on the sign from the gap. Without a cliff all of it stands on flat ground.
+-- It begins where the car stands when the player presses the button, and goes where its nose points. The ground ahead is measured
+-- with rays, and the whole scene is built to fit: a smooth run-up over the rough ground, the ramp, at the edge of a cliff if there
+-- is one far enough ahead, the trains, and hard ground that slopes away under the flying car and leads down to the bottom
+-- (course.lua). How long the gap is follows from the number of trains, the speed on the sign from the gap.
 -- Nothing of the map is changed. Trees and rocks that stand in the way are taken out and come back with jungle.release().
 
 local util = require('ge/extensions/endlessSummer/util')
 local mesh = require('ge/extensions/endlessSummer/mesh')
 local trains = require('ge/extensions/endlessSummer/trains')
 local jungle = require('ge/extensions/endlessSummer/jungle')
+local course = require('ge/extensions/endlessSummer/course')
+local repair = require('ge/extensions/endlessSummer/repair')
 local abs, ceil, floor, max, min, pi, sqrt = math.abs, math.ceil, math.floor, math.max, math.min, math.pi, math.sqrt
 
 local M = {
   busy = false,     -- still measuring or building
   waiting = false,  -- for the trees to go, jungle.lua has to work first
-  info = nil,       -- { gap, speed, high, run, best } of the jump that stands
+  info = nil,       -- { gap, speed, high, run, long, down, best } of the jump that stands
   problem = nil,    -- why there is none, for the panel
   changed = false,  -- something new for the panel
 }
@@ -23,34 +25,35 @@ local M = {
 local MESH, BRIDGE = 'endlessSummer_jump_', 'endlessSummer_bridge_'
 local FILES = { [MESH .. 'lava'] = '/art/endlessSummer/jump/main.materials.json', [BRIDGE .. 'paper'] = '/art/endlessSummer/bridge/main.materials.json' }
 local SIGNS, LAVA, LAMP = MESH .. 'signs', MESH .. 'lava', MESH .. 'lamp'
+local PIT = MESH .. 'pit'
+local GROUND = { dirt = MESH .. 'dirt', mud = MESH .. 'mud', rock = MESH .. 'rock', log = MESH .. 'log' }
 local ROAD, BLOCK, STONE, RACE, IRON, WHITE, RED, RUBBER = BRIDGE .. 'race_road', BRIDGE .. 'block', BRIDGE .. 'stone', BRIDGE .. 'race', BRIDGE .. 'iron',
   BRIDGE .. 'white', BRIDGE .. 'red', BRIDGE .. 'rubber'
 
 local SLICE = 0.004       -- seconds of work per frame
 local STEP = 2            -- metres between two measured heights
-local RUN = 260           -- metres of run-up at most
-local LEAST = 24          -- metres of run-up at least
-local FILL = 5            -- metres the run-up may lie above the ground
-local STEEP = 0.12        -- of the run-up and of the way down, at most
+local RUN = 260           -- metres of run-up at most, when there is no cliff
+local BACK = 8            -- metres of road behind the middle of the car: the jump begins where it stands
+local STEEP = { 0.12, 0.2, 0.3 } -- of the run-up: the first that will do
 local LIFT = 0.45         -- metres above the highest stone, so no grass comes through
 local TAN, ROUND = 0.24, 150 -- the ramp: how steep it ends, and the radius of its curve in metres
 local TALL = 45           -- metres of straight ramp at most, for a place where the ground ahead is high
 local BEFORE, AFTER = 5, 6 -- metres from the ramp to the first train and from the last one to the landing
 local DROP = 2.2          -- metres from the end of the ramp down to the landing
 local CLEAR = 0.7         -- metres from the roof of a train up to the landing
-local DOWN_TAN, DOWN_LONG, LATER = 0.22, 90, 0.1 -- the landing: how steep, for how many metres, and how steep after them
-local LAND = 280          -- metres of landing at most
-local HALF, LAND_HALF, WALL, THICK = 5, 7, 0.95, 0.35 -- half the width of the run-up and of the landing, and their walls
+local FALL = { 0.22, 0.28, 0.35 } -- the way down after it: how steep, the first that comes to the ground
+local DOWN_STEEP = 0.26   -- and how steep it follows the ground there
+local LAND, MOST = 288, 480 -- metres of it, at least and at most: every kind of ground of course.lua comes once
+local HALF, WALL, THICK = 5, 0.95, 0.35 -- half the width of the run-up, and its walls
 local DEEP = 1.1          -- metres, how thick the road is where it stands on pillars
 local FREE = 40           -- metres on both sides of the trains where no tree stands
 local GRAVITY, DRAG = 9.81, 1.07
 
 M.HILL = 'The ground ahead is too high here. Turn the car to where it goes down, or to flat ground.'
-M.SHORT = 'There is no room for a run-up behind the car.'
-M.HERE = 'The jump stands here already.'
-M.NONE = 'Stop the car where you want to jump, with its nose that way.'
+M.HERE = 'The car stands on the jump. Drive down to the ground first.'
+M.NONE = 'Stop the car where the start should be, with its nose to where you want to jump.'
 
-local shapes = mesh.new(MESH, { [BLOCK] = 4 })
+local shapes = mesh.new(MESH, { [BLOCK] = 4, [GROUND.rock] = 5, [GROUND.log] = 2 })
 local part, quad, point, box, beam, tube, emit = shapes.part, shapes.quad, shapes.point, shapes.box, shapes.beam, shapes.tube, shapes.emit
 
 local clock = os.clockhp or os.clock
@@ -60,6 +63,7 @@ local site = nil          -- the jump that stands, see plan()
 local function pace()
   if job and coroutine.running() == job and clock() > sliceEnd then coroutine.yield() end
 end
+shapes.pace = pace
 
 -- measuring -----------------------------------------------------------------------------------
 
@@ -101,12 +105,12 @@ local function highest(p, s, half, z)
   return h
 end
 
--- The lowest line above the heights h[a] to h[b] that is nowhere steeper than STEEP
-local function over(h, a, b)
+-- The lowest line above the heights h[a] to h[b] that is nowhere steeper than `steep`
+local function over(h, a, b, steep)
   local p = {}
   for i = a, b do p[i] = h[i] end
-  for i = a + 1, b do p[i] = max(p[i], p[i - 1] - STEEP * STEP) end
-  for i = b - 1, a, -1 do p[i] = max(p[i], p[i + 1] - STEEP * STEP) end
+  for i = a + 1, b do p[i] = max(p[i], p[i - 1] - steep * STEP) end
+  for i = b - 1, a, -1 do p[i] = max(p[i], p[i + 1] - steep * STEP) end
   return p
 end
 
@@ -130,73 +134,49 @@ local function round(p, h, a, b, w)
   return q
 end
 
--- Where the ground breaks off ahead of the car, in metres from it, or nil
-local function edgeAhead(p)
-  local h = {}
-  for i = -4, 160 do h[i] = highest(p, i / 2, 2, p.z + 6) end
-  for i = -4, 120 do
-    if h[i + 12] < h[i] - 3 and h[i + 28] < h[i] - 3 and h[i + 40] < h[i] - 3 then
-      local k = i
-      while h[k + 1] > h[i] - 0.7 do k = k + 1 end
-      return k / 2
+-- Where the ground breaks off ahead of the car, between `a` and `b` metres from it, or nil
+local function edgeAhead(near, a, b)
+  local function drop(i, d) return near(i + d / 2) < near(i) - 3 end
+  for i = ceil(a / STEP), floor(b / STEP) do
+    if drop(i, 6) and drop(i, 14) and drop(i, 20) then
+      while near(i + 1) > near(i) - 0.7 do i = i + 1 end
+      return i * STEP
     end
   end
 end
 
--- Everything about the jump from its place. at: { x, y, z, tx, ty }. count: how many things of kind `what`, 1 trains, 2 lorries
-local function plan(at, what, count)
-  local p = { x = at[1], y = at[2], z = at[3], tx = at[4], ty = at[5], what = what, count = count }
-  local edge = edgeAhead(p)
-  local rim = edge and edge - 0.5 or 2 -- the last solid ground of the run-up
-  p.edge = edge
-
-  -- the run-up, from its far end to the rim: place i is `rim - (n - i) * STEP` metres ahead of the car
-  local n = floor(RUN / STEP) + 1
-  local h, sofar = {}, p.z
-  for i = n, 1, -1 do
-    h[i] = highest(p, rim - (n - i) * STEP, HALF + 0.5, sofar + 6)
-    sofar = max(h[i], h[i + 5] or p.z)
-  end
-  local first, line
-  for a = 1, n - floor(LEAST / STEP), 3 do
-    local l, fits = over(h, a, n), true
-    for i = a, n do fits = fits and l[i] - h[i] <= FILL end
-    if fits and l[a] - h[a] < 0.8 then
-      first, line = a, l
-      break
-    end
-  end
-  if not first then return nil, M.SHORT end
-  line = round(line, h, first, n, 8)
+-- One try for the jump: the run-up begins under the car. p: what is known of it. edge: where the cliff is, or nil.
+-- length: metres of run-up up to the ramp, without a cliff. steep: of the run-up, at most.
+-- near(i), wide(i): the highest ground i * STEP metres ahead of the car, across the run-up and across the way down
+local function try(p, near, wide, edge, length, steep)
+  local a, n = -BACK / STEP, ceil((edge and max(edge, length) or length) / STEP) + 6
+  local h = {}
+  for i = a, n do h[i] = near(i) end
+  local line = over(h, a, n, steep)
+  if line[a] - h[a] > 0.8 then return nil, M.HILL end
+  line = round(line, h, a, n, 8)
   local function runAt(s) -- height and slope of the run-up
-    local i = max(first, min(n - 1, floor((s - rim) / STEP + n)))
-    local t = (s - rim) / STEP + n - i
-    return line[i] + (line[i + 1] - line[i]) * t + LIFT, (line[i + 1] - line[i]) / STEP
+    local i = max(a, min(n - 1, floor(s / STEP)))
+    return line[i] + (line[i + 1] - line[i]) * (s / STEP - i) + LIFT, (line[i + 1] - line[i]) / STEP
   end
-
-  -- the ground ahead
-  local far = {}
-  for i = 0, (TALL + 60 + BEFORE + AFTER + count * 5.2 + LAND) / STEP + 12 do far[i] = highest(p, rim + i * STEP, LAND_HALF + 1, p.z + 25) end
-  local function ahead(a, b) -- the highest from a to b
+  local function ahead(b, c, of) -- the highest ground from b to c
     local v = -1000
-    for i = max(0, floor((a - rim) / STEP)), min(#far, ceil((b - rim) / STEP)) do v = max(v, far[i]) end
+    for i = floor(b / STEP), ceil(c / STEP) do v = max(v, (of or wide)(i)) end
     return v
   end
 
-  -- the ramp. The higher the ground ahead, the longer it is. With a short run-up it reaches out over the edge.
-  local high, pitch = trains.HIGH[what], trains.PITCH[what]
-  p.gap = BEFORE + count * pitch + AFTER
-  local room = (n - first) * STEP
+  -- the ramp. The higher the ground ahead, the longer it is. At a cliff it ends at the edge, or further out if there is no room for the run-up.
+  local high = trains.HIGH[p.what]
   local long, foot, lip, top, slope, curve = 36, nil, nil, nil, nil, nil
-  for _ = 1, 6 do
-    local out = edge and min(max(0, 110 - room), long) or long
-    lip = rim + out
-    foot = max(rim - room + 6, lip - long)
+  for _ = 1, 8 do
+    lip = edge and max(edge - 0.5, length + long) or length + long
+    foot = lip - long
     local z
     z, slope = runAt(foot)
-    slope = max(-STEEP, min(STEEP, slope))
+    slope = max(-steep, min(0.2, slope))
     curve = ROUND * (TAN - slope)
     local need = max(ahead(lip + 3, lip + p.gap) + 0.9 + high + CLEAR, ahead(lip + p.gap, lip + p.gap + 8) + LIFT) + DROP
+    for d = 8, 120, 8 do need = max(need, ahead(lip + p.gap + d - 4, lip + p.gap + d + 4) + LIFT + DROP - DOWN_STEEP * d) end
     local rise = slope * curve + curve ^ 2 / (2 * ROUND)
     local straight = max(4, (need - z - rise) / TAN)
     if straight > TALL then return nil, M.HILL end
@@ -204,7 +184,7 @@ local function plan(at, what, count)
     p.foot, p.footZ = foot, z
   end
   lip = foot + long
-  p.lip, p.top, p.start = lip, top, rim - room
+  p.lip, p.top, p.start, p.edge = lip, top, -BACK, edge
 
   -- its road: { s, z }
   p.run = {}
@@ -213,51 +193,101 @@ local function plan(at, what, count)
   for i = 0, steps - 1 do
     local s = p.start + i * 4
     local z, t = runAt(s), min(1, i / 3)
-    add(p.run, s, z * t + (h[first] + 0.04) * (1 - t)) -- it grows out of the ground
+    add(p.run, s, z * t + (h[a] + 0.04) * (1 - t)) -- it grows out of the ground
   end
   steps = ceil(long / 2)
   for i = 0, steps do
     local d = long * i / steps
     local c = min(d, curve)
-    add(p.run, foot + d, p.footZ + slope * c + c * c / (2 * ROUND) + TAN * (d - c))
+    local z = p.footZ + slope * c + c * c / (2 * ROUND) + TAN * (d - c)
+    if near(floor((foot + d) / STEP + 0.5)) > z - 0.1 then return nil, M.HILL end
+    add(p.run, foot + d, z)
   end
 
-  -- the landing: straight down under the car, then along the ground or level on pillars
+  -- the way down: straight down to the ground, then along it to where it goes no further down
   local s0, z0 = lip + p.gap, top - DROP
-  local b = floor(LAND / STEP)
-  local under, want = {}, {}
-  for i = -8, b + 8 do
-    local d = i * STEP
-    under[i] = i < 0 and -1000 or ahead(s0 + d - 1, s0 + d + 1) + LIFT
-    want[i] = z0 - DOWN_TAN * min(d, DOWN_LONG) - LATER * max(0, d - DOWN_LONG)
-  end
-  local floorLine = over(under, 0, b + 8)
-  for i = 0, b + 8 do want[i] = max(want[i], floorLine[i]) end
-  want = round(want, under, -8, b + 8, 8)
-  local last, low = b, 0
-  for i = 0, b do
-    low = want[i] - under[i] < 0.5 and low + 1 or 0
-    if low >= 10 and i * STEP >= 80 then
-      last = i
-      break
+  local under = {}
+  for i = -8, MOST / STEP + 8 do under[i] = i < 0 and -1000 or ahead(s0 + i * STEP - 1, s0 + i * STEP + 1) + LIFT end
+  local want, last
+  for _, tan in ipairs(FALL) do
+    want = {}
+    for i = -8, MOST / STEP + 8 do want[i] = z0 - tan * i * STEP end
+    local floorLine = over(under, 0, MOST / STEP + 8, DOWN_STEEP)
+    for i = 0, MOST / STEP + 8 do want[i] = max(want[i], floorLine[i]) end
+    want = round(want, under, -8, MOST / STEP + 8, 8)
+    local low = 0
+    last, p.ends = MOST / STEP, false
+    for i = 0, MOST / STEP do
+      low = want[i] - under[i] < 0.6 and low + 1 or 0
+      p.ends = low >= 8 and (i == MOST / STEP or i * STEP >= LAND and want[i] - want[min(MOST / STEP, i + 20)] < 2.5)
+      if p.ends then
+        last = i
+        break
+      end
     end
+    if p.ends then break end
   end
-  p.ends = low >= 10 -- on the ground, else in the air with a barrier
-  p.land = {}
-  for i = 0, last do
-    local z, t = want[i], p.ends and max(0, 1 - (last - i) / 5) or 0
-    if i % 2 == 0 or i == last then add(p.land, s0 + i * STEP, z * (1 - t) + (under[i] - LIFT + 0.04) * t) end
+  p.first, p.long = s0, last * STEP
+  local function line_(d)
+    local i = max(0, min(last - 1, floor(d / STEP)))
+    local z = want[i] + (want[i + 1] - want[i]) * (d / STEP - i)
+    local t = p.ends and max(0, 1 - (p.long - d) / 10) or 0
+    return z * (1 - t) + (under[last] - LIFT + 0.04) * t
   end
-  p.stop = p.land[#p.land].s
+  p.surface, p.kind = course.shape(line_, p.long, p.ends)
+  p.stop, p.down = s0 + p.long, z0 - line_(p.long)
 
   p.rails = z0 - CLEAR - high
-  local x = p.gap + 8 -- the car comes down a little behind the start of the landing
-  p.fast = sqrt(GRAVITY * x * x * (1 + TAN * TAN) / (2 * (x * TAN + DROP + DOWN_TAN * 8))) -- metres per second
-  p.speed = ceil(p.fast * 3.6 * DRAG / 5) * 5
   local floorZ = p.rails
-  for s = lip + 4, s0, 4 do floorZ = min(floorZ, max(sea or -1000, far[min(#far, floor((s - rim) / STEP))])) end
+  for i = ceil((lip + 4) / STEP), floor(s0 / STEP) do floorZ = min(floorZ, max(sea or -1000, wide(i))) end
   p.deep = floorZ < -900 and 0 or top - floorZ
   return p
+end
+
+-- Everything about the jump from its place. at: { x, y, z, tx, ty }, where the car stands. count: how many things of kind `what`, 1 trains, 2 lorries
+local function plan(at, what, count)
+  local base = { x = at[1], y = at[2], z = at[3], tx = at[4], ty = at[5], what = what, count = count }
+  base.gap = BEFORE + count * trains.PITCH[what] + AFTER
+  local x = base.gap + 8 -- the car comes down a little behind the start of the landing
+  base.fast = sqrt(GRAVITY * x * x * (1 + TAN * TAN) / (2 * (x * TAN + DROP + 0.22 * 8))) -- metres per second
+  base.speed = ceil(base.fast * 3.6 * DRAG / 5) * 5
+
+  -- the heights, measured once. The rays come from a little above the highest ground up to there.
+  local run, land, sky = {}, {}, {}
+  local function near(i)
+    if not run[i] then
+      for k = i < 0 and -1 or 0, i, i < 0 and -1 or 1 do
+        if not run[k] then
+          run[k] = max(highest(base, k * STEP, HALF + 0.5, (sky[k - 1] or sky[k + 1] or base.z) + 6), sea and sea + 1 or -1000)
+          sky[k] = max(run[k], sky[k - 1] or sky[k + 1] or base.z)
+        end
+      end
+    end
+    return run[i]
+  end
+  local function wide(i)
+    if not land[i] then land[i] = max(highest(base, i * STEP, course.WIDE + 1, base.z + 30), sea and sea + 1 or -1000) end
+    return land[i]
+  end
+
+  local least = max(60, base.fast ^ 2 / 8.4) -- for a fast car
+  local best_ = min(RUN, max(110, base.fast ^ 2 / 5.2)) -- for the others
+  local edge = edgeAhead(near, least + 20, best_ + 150)
+  local tries = {}
+  if edge then tries[1] = { edge, least } end
+  if edgeAhead(near, -4, least + 20) then tries[#tries + 1] = { nil, least } end -- out over the edge, but not further than it must
+  tries[#tries + 1] = { nil, best_ }
+  tries[#tries + 1] = { nil, least }
+  local problem
+  for _, steep in ipairs(STEEP) do
+    for _, t in ipairs(tries) do
+      local p = {}
+      for k, v in pairs(base) do p[k] = v end
+      p, problem = try(p, near, wide, t[1], t[2], steep)
+      if p then return p end
+    end
+  end
+  return nil, problem
 end
 
 -- building ------------------------------------------------------------------------------------
@@ -366,10 +396,10 @@ local function road(p, list, half, walls, solid)
 end
 
 -- From the end of the road down to the ground, which is seldom level across the way. way: 1 at the far end, -1 at the start
-local function apron(p, a, half, way)
+local function apron(p, a, half, way, mat)
   local near, away = frame(p, a.s), frame(p, a.s + 5 * way)
   shapes.from({ near.x, near.y, a.z })
-  local cut, road = 6, part(ROAD)
+  local cut, road, wide = 6, part(mat), mat == ROAD and 1 or 4
   local function edge(f, k)
     local off = half - 2 * half * k / cut
     return off, min(a.z, low(p, f, off, a.z + 3))
@@ -377,9 +407,9 @@ local function apron(p, a, half, way)
   for k = 1, cut do
     local o0, g0 = edge(away, k - 1)
     local o1, g1 = edge(away, k)
-    local u0, u1 = (k - 1) / cut, k / cut
+    local u0, u1 = (k - 1) / cut * wide, k / cut * wide
     if g0 > a.z - 3 and g1 > a.z - 3 then
-      quad(road, point(near, o0, 0, a.z), point(near, o1, 0, a.z), point(away, o1, 0, g1 - 0.05), point(away, o0, 0, g0 - 0.05), { u0, 0 }, { u1, 0 }, { u1, 0.42 }, { u0, 0.42 }, 0, 0, 1)
+      quad(road, point(near, o0, 0, a.z), point(near, o1, 0, a.z), point(away, o1, 0, g1 - 0.05), point(away, o0, 0, g0 - 0.05), { u0, 0 }, { u1, 0 }, { u1, 0.42 * wide ^ 0.5 }, { u0, 0.42 * wide ^ 0.5 }, 0, 0, 1)
     end
   end
   emit(true)
@@ -416,6 +446,23 @@ local function furnish(p)
   local f, up = gate(p, s, z, HALF + 1.2, 5.6)
   box(part(IRON), f, 0, 0.05, up, up + 2.1, 6.3, 0.16, 3)
   sign(f, 0, -0.05, up + 0.05, 6, 2, 0, 2, 6, 2)
+  if p.pit then -- where a broken car is repaired: a green frame on the road and a cross in the middle of it
+    local a, b, half = p.start + 2, p.start + 13, 3.6
+    shapes.from({ p.x, p.y, roadAt(p.run, 0) })
+    local function stripe(s0, s1, q0, q1)
+      local g0, g1, z0, z1 = frame(p, s0), frame(p, s1), roadAt(p.run, s0) + 0.025, roadAt(p.run, s1) + 0.025
+      quad(part(PIT), point(g0, q1, 0, z0), point(g0, q0, 0, z0), point(g1, q0, 0, z1), point(g1, q1, 0, z1), mesh.SPOT, mesh.SPOT, mesh.SPOT, mesh.SPOT, 0, 0, 1)
+    end
+    for k = 0, 11 do -- the road bends every 4 m, so it goes in short pieces
+      for _, way in ipairs({ -1, 1 }) do stripe(a + (b - a) * k / 12, a + (b - a) * (k + 1) / 12, half * way - 0.09, half * way + 0.09) end
+    end
+    for _, s_ in ipairs({ a, b }) do stripe(s_ - 0.09, s_ + 0.09, -half, half) end
+    local m = (a + b) / 2
+    stripe(m - 1.2, m - 0.4, -0.4, 0.4)
+    stripe(m - 0.4, m + 0.4, -1.2, 1.2)
+    stripe(m + 0.4, m + 1.2, -0.4, 0.4)
+    emit(true)
+  end
   -- flags along the way, further apart than the car is long
   local n = max(1, floor((p.foot - p.start - 20) / 24))
   for k = 1, n do
@@ -448,35 +495,52 @@ local function furnish(p)
   for _, way in ipairs({ -1, 1 }) do shapes.flag(part(RACE), part(IRON), f, (HALF + THICK / 2) * way, 0, p.top + WALL, 3.4, 2, 1.9, 1.15) end
   emit(true)
   -- the landing: chequers where it begins, and how far one has jumped every 10 m
-  local first = p.lip + p.gap
-  shapes.from({ p.x + p.tx * first, p.y + p.ty * first, p.top })
-  local a, b = frame(p, first), frame(p, first + 2.4)
-  local za, zb = roadAt(p.land, first) + 0.02, roadAt(p.land, first + 2.4) + 0.02
-  quad(part(RACE), point(a, LAND_HALF, 0, za), point(a, -LAND_HALF, 0, za), point(b, -LAND_HALF, 0, zb), point(b, LAND_HALF, 0, zb), { 0, 0.127 }, { LAND_HALF * 2 / 9.6, 0.127 },
-    { LAND_HALF * 2 / 9.6, 0.248 }, { 0, 0.248 }, 0, 0, 1)
+  shapes.from({ p.x + p.tx * p.first, p.y + p.ty * p.first, p.top })
+  local function chequers(d0, d1, half) -- lies on the ground, so it is cut up as that is
+    local across = 12
+    for k = 1, across do
+      local q0, q1 = half - 2 * half * (k - 1) / across, half - 2 * half * k / across
+      local a, b = frame(p, p.first + d0), frame(p, p.first + d1)
+      local function on(g, q, d) return point(g, q, 0, p.surface(d, q) + 0.04) end
+      quad(part(RACE), on(a, q0, d0), on(a, q1, d0), on(b, q1, d1), on(b, q0, d1), { (half - q0) / 9.6, 0.127 }, { (half - q1) / 9.6, 0.127 }, { (half - q1) / 9.6, 0.248 }, { (half - q0) / 9.6, 0.248 }, 0, 0, 1)
+    end
+  end
+  chequers(0, 1.2, 4.6)
+  chequers(1.2, 2.4, 4.6)
   for m = ceil((p.gap + 3) / 10) * 10, min(p.stop - p.lip - 12, p.gap + 100), 10 do
-    local h = roadAt(p.land, p.lip + m)
-    local g = frame(p, p.lip + m)
+    local d = m - p.gap
     for _, way in ipairs({ -1, 1 }) do
       local digits = #tostring(m)
-      local mid = (LAND_HALF + THICK / 2) * way
-      box(part(IRON), g, mid, 0.05, h + WALL, h + WALL + 1.0, 0.1, 0.1, 0)
-      box(part(IRON), g, mid + 0.6 * way, 0.05, h + WALL + 1.0, h + WALL + 2.26, 0.6 * (digits + 1) + 0.06, 0.08, 3)
-      number(g, mid + 0.6 * way, -0.02, h + WALL + 1.03, 1.2, m, unpack(METRES))
-      number(frame(p, p.lip + m, 0), -mid - 0.6 * way, -0.12, h + WALL + 1.03, 1.2, m, unpack(METRES)) -- also from the other side
+      local mid = (course.half(d) - 0.5) * way
+      local g, h = frame(p, p.lip + m), p.surface(d, mid)
+      box(part(IRON), g, mid, 0.05, h - 0.5, h + 1.2, 0.1, 0.1, 0)
+      box(part(IRON), g, mid, 0.05, h + 1.2, h + 2.46, 0.6 * (digits + 1) + 0.06, 0.08, 3)
+      number(g, mid, -0.02, h + 1.23, 1.2, m, unpack(METRES))
+      number(frame(p, p.lip + m, 0), -mid, -0.12, h + 1.23, 1.2, m, unpack(METRES)) -- also from the other side
     end
     emit()
   end
-  for _, way in ipairs({ -1, 1 }) do shapes.flag(part(RACE), part(IRON), a, (LAND_HALF + THICK / 2) * way, 0.3, p.top - DROP + WALL, 3.4, 2, 1.9, 1.15) end
-  if not p.ends then -- a barrier of tyres where the road ends in the air
-    local g, h = frame(p, p.stop - 1.5), p.land[#p.land].z
-    for q = -LAND_HALF + 0.7, LAND_HALF - 0.6, 1.15 do
+  local function flags(d, tall)
+    for _, way in ipairs({ -1, 1 }) do
+      local q = (course.half(d) - 0.7) * way
+      shapes.flag(part(RACE), part(IRON), frame(p, p.first + d), q, 0, p.surface(d, q) - 0.3, tall, 2, 1.9, 1.15)
+    end
+  end
+  flags(0.4, 3.8)
+  shapes.from({ p.x + p.tx * p.stop, p.y + p.ty * p.stop, p.surface(p.long, 0) })
+  if p.ends then -- the bottom
+    chequers(p.long - 3.6, p.long - 2.4, 9)
+    chequers(p.long - 2.4, p.long - 1.2, 9)
+    flags(p.long - 3, 5)
+  else -- a barrier of tyres where the way ends in the air
+    local g, wide = frame(p, p.stop - 1.5), course.WIDE
+    local h = p.surface(p.long - 1.5, 0)
+    for q = -wide + 0.7, wide - 0.6, 1.15 do
       for k = 0, 2 do
-        local ring = part(k % 2 == 0 and RUBBER or WHITE)
-        shapes.turned(ring, g, q, 0, h + 0.02 + k * 0.38, { { 0.4, 0 }, { 0.55, 0.06 }, { 0.55, 0.3 }, { 0.4, 0.36 }, { 0.1, 0.37 } }, 10)
+        shapes.turned(part(k % 2 == 0 and RUBBER or WHITE), g, q, 0, h + 0.02 + k * 0.38, { { 0.4, 0 }, { 0.55, 0.06 }, { 0.55, 0.3 }, { 0.4, 0.36 }, { 0.1, 0.37 } }, 10)
       end
     end
-    box(part(RED), g, 0, 0.9, h, h + 1.6, 2 * LAND_HALF, 0.4, 2)
+    box(part(RED), g, 0, 0.9, h - 0.5, h + 1.6, 2 * wide, 0.4, 2)
   end
   emit(true)
 end
@@ -554,10 +618,19 @@ local function ring(p)
 end
 
 local function build(p, fire)
-  road(p, p.run, HALF, max(1, #p.run - ceil((p.lip - p.foot) / 2)), 9)
-  road(p, p.land, LAND_HALF, 1, 3.5)
-  apron(p, p.run[1], HALF, -1)
-  if p.ends then apron(p, p.land[#p.land], LAND_HALF, 1) end
+  local walls = max(1, #p.run - ceil((p.lip - p.foot) / 2)) -- on the ramp, and where the run-up is high above the ground
+  for i, a in ipairs(p.run) do
+    if i >= walls then break end
+    local f = frame(p, a.s)
+    if a.z - min(low(p, f, HALF, a.z + 1), low(p, f, -HALF, a.z + 1)) > 4 then
+      walls = i
+      break
+    end
+  end
+  road(p, p.run, HALF, walls, 9)
+  apron(p, p.run[1], HALF, -1, ROAD)
+  course.build(shapes, p, frame, ground, GROUND)
+  if p.ends then apron(p, { s = p.stop, z = p.surface(p.long, 0) }, course.half(p.long), 1, GROUND.dirt) end
   furnish(p)
   local first = p.lip + BEFORE
   for i = 1, p.count do
@@ -578,14 +651,21 @@ local function where(p, pos)
   return dx * p.tx + dy * p.ty, dy * p.tx - dx * p.ty
 end
 
+-- Height of the way down there, or nil
+local function groundAt(p, s, q)
+  local d = s - p.first
+  if d >= 0 and d <= p.long and abs(q) < course.half(d) + 0.3 then return p.surface(d, q) end
+end
+
 local SLOW = { 0.5, 0.25, 0.125 }
-local state, rest, slowed, over_ = 'idle', 0.6, nil, 0 -- rest: height of the car above the road while it rolls
+local state, rest, slowed, over_ = 'idle', 0.6, nil, 0 -- rest: height of the car above the road while it rolls. slowed: { before, now, left }, left in seconds
+local asked = 0 -- seconds until the car at the START is asked again how it is
 local best = 0
 
-local function slow(factor)
+local function slow(factor, seconds)
   if not simTimeAuthority then return end
   if factor and not slowed then
-    slowed = { before = simTimeAuthority.get(), now = factor }
+    slowed = { before = simTimeAuthority.get(), now = factor, left = seconds }
     simTimeAuthority.setInstant(factor)
   elseif not factor and slowed then
     -- when the player has set another speed himself, it stays
@@ -604,11 +684,16 @@ local function finish(p, s, landed)
   guihooks.trigger('EndlessSummerJump', { metres = metres, landed = landed, record = record, speed = p.took })
 end
 
--- Every frame: follows the car over the jump. level: the slow motion, 0 none, else a number in SLOW
-function M.watch(dtReal, level)
+-- Every frame: follows the car over the jump. level: the slow motion, 0 none, else a number in SLOW. seconds: how long it lasts,
+-- on the clock of the player. mends: whether a broken car at the START is repaired
+function M.watch(dtReal, level, seconds, mends)
   local p = site
   if not p or M.busy then return end
   if simTimeAuthority and simTimeAuthority.getPause() or core_replay and core_replay.state.state == 'playback' then return end
+  if slowed then
+    slowed.left = slowed.left - dtReal
+    if slowed.left <= 0 then slow(nil) end
+  end
   if over_ > 0 then
     over_ = over_ - dtReal
     if over_ <= 0 then slow(nil) end
@@ -618,6 +703,16 @@ function M.watch(dtReal, level)
   local pos = car:getPosition()
   local s, q = where(p, pos)
   local z = roadAt(p.run, s)
+  asked = asked - dtReal
+  if mends and z and s < 10 and abs(q) < HALF + 1 and pos.z - z > -1.5 and pos.z - z < 4 then
+    if asked <= 0 and not repair.busy then
+      asked = 0.5
+      car:queueLuaCommand(repair.ASK)
+    end
+  else
+    asked = min(asked, 0)
+  end
+  repair.update(dtReal, car, z)
   if state ~= 'air' then
     if z and abs(q) < HALF + 1 and pos.z - z > -0.5 and pos.z - z < 3 then
       if s < p.lip - 3 then
@@ -629,7 +724,7 @@ function M.watch(dtReal, level)
       local ahead = v.x * p.tx + v.y * p.ty
       if ahead > 6 then
         state, p.took, p.air = 'air', floor(sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * 3.6 + 0.5), 0
-        if SLOW[level] then slow(SLOW[level]) end
+        if SLOW[level] then slow(SLOW[level], seconds) end
         guihooks.trigger('EndlessSummerJump', { flying = true, speed = p.took })
       else
         state = 'idle'
@@ -639,8 +734,8 @@ function M.watch(dtReal, level)
     end
   else
     p.air = p.air + dtReal
-    local floorZ = roadAt(p.land, s)
-    if floorZ and abs(q) < LAND_HALF + 0.5 and pos.z > floorZ - 0.5 then
+    local floorZ = groundAt(p, s, q)
+    if floorZ and pos.z > floorZ - 0.5 then
       if pos.z - floorZ < rest + 0.25 then finish(p, s, true) end
     elseif s < p.lip - 2 then -- taken back
       state, over_ = 'idle', 0.01
@@ -649,8 +744,8 @@ function M.watch(dtReal, level)
     end
   end
   -- the lava
-  local over = roadAt(p.land, s)
-  local onRoad = over and abs(q) < LAND_HALF + 0.5 and pos.z > over - 0.3 -- the landing can lie just above it
+  local over = groundAt(p, s, q)
+  local onRoad = over and pos.z > over - 0.5 -- the way down can lie just above it
   local hot = p.lavaAt and not onRoad and p.lavaAt(s, q)
   if hot and pos.z < hot + 1.3 and p.burnt ~= car:getId() then
     p.burnt = car:getId()
@@ -660,23 +755,30 @@ function M.watch(dtReal, level)
   end
 end
 
+-- The car at the START says that it is broken
+function M.repair(car)
+  if not site or M.busy or repair.busy then return end
+  asked = 5
+  repair.start(car)
+end
+
 -- After a reset: the car is whole again, wherever it is
-function M.onVehicleReset()
+function M.onVehicleReset(car)
+  repair.onReset(car)
   if site then site.burnt = nil end
   if state == 'air' then state = 'idle' end
   slow(nil)
   over_ = 0
 end
 
--- Puts the car on the start line
+-- Puts the car on the start line: where it stood when the button was pressed
 function M.toStart()
   local p, car = site, be:getPlayerVehicle(0)
   if not p or M.busy or not car then return false end
-  local s = p.start + 8
-  local f = frame(p, s)
+  repair.stop()
   slow(nil)
   state, over_, p.burnt = 'idle', 0, nil
-  spawn.safeTeleport(car, vec3(f.x, f.y, roadAt(p.run, s) + 0.4), quatFromDir(vec3(p.tx, p.ty, 0), vec3(0, 0, 1)), nil, nil, false)
+  spawn.safeTeleport(car, vec3(p.x, p.y, roadAt(p.run, 0) + 0.4), quatFromDir(vec3(p.tx, p.ty, 0), vec3(0, 0, 1)), nil, nil, false)
   return true
 end
 
@@ -685,19 +787,26 @@ end
 local function clear()
   site, state, over_ = nil, 'idle', 0
   slow(nil)
+  repair.stop()
   return shapes.clear()
 end
 
--- Is this point on the jump that stands?
-function M.isOn(pos)
-  local p = site
-  if not p then return false end
-  local s, q = where(p, pos)
-  return s > p.start - 3 and s < p.stop + 3 and abs(q) < LAND_HALF + 1
+-- Is this point on the jump that stands, or in it?
+local function covers(pos)
+  local s, q = where(site, pos)
+  return s > site.start - 3 and s < site.stop + 3 and abs(q) < (s < site.first and HALF + 1 or course.half(s - site.first) + 2)
 end
 
--- at: { x, y, z, tx, ty }, a place and the way ahead. what: 1 trains, 2 lorries. The work is left to update()
-function M.start(at, what, count, fire)
+-- Would a car there fall when the jump goes away? Next to the ground, as on the START, another one can be built at once
+function M.isOn(pos)
+  if not site or not covers(pos) then return false end
+  if abs(where(site, pos)) < 10 then return false end
+  return not terrain or pos.z - (terrain:getHeight(vec3(pos.x, pos.y, 0)) or -1000) > 2.2
+end
+
+-- at: { x, y, z, tx, ty }, a place and the way ahead. what: 1 trains, 2 lorries. pit: a mark on the road
+-- where a broken car is repaired. The work is left to update()
+function M.start(at, what, count, fire, pit)
   clear()
   M.info, M.problem, M.busy, M.waiting = nil, nil, true, false
   job = coroutine.create(function()
@@ -715,21 +824,22 @@ function M.start(at, what, count, fire)
       M.waiting = false
       for _ = 1, 10 do coroutine.yield() end -- what has just gone may still be in the way of the rays
     end
-    free(function(s, q) return s > -RUN - 10 and s < 200 and abs(q) < LAND_HALF + 3 end)
+    free(function(s, q) return s > -BACK - 8 and s < RUN + 130 + MOST and abs(q) < course.WIDE + 3 end)
     local p, problem = plan(at, what, count)
     if not p then
       M.problem = problem
       return
     end
-    free(function(s, q) return s > p.start - 8 and s < p.stop + 8 and abs(q) < LAND_HALF + 4 or s > p.lip - 4 and s < p.lip + p.gap + 8 and abs(q) < FREE end)
+    free(function(s, q) return s > p.start - 8 and s < p.stop + 8 and abs(q) < (s < p.lip and HALF or course.WIDE + 3) + 4 or s > p.lip - 4 and s < p.lip + p.gap + 8 and abs(q) < FREE end)
+    p.pit = pit
     build(p, fire)
     be:reloadCollision() -- the wheels run on the new road
-    p.info = { gap = floor(p.gap + 0.5), speed = p.speed, high = floor(p.deep + 0.5), run = floor(p.lip - p.start + 0.5), cliff = p.edge ~= nil }
+    p.info = { gap = floor(p.gap + 0.5), speed = p.speed, high = floor(p.deep + 0.5), run = floor(p.lip + 0.5), long = floor(p.long + 0.5), down = floor(p.down + 0.5), cliff = p.edge ~= nil, bottom = p.ends }
     site, M.info, best = p, p.info, 0
-    log('I', 'endlessSummer', string.format('jump: %d x %s, gap %.1f m, %d km/h, run-up %.0f m, ramp %.1f m high, %.0f m above the ground, landing %.0f m%s, %d meshes', count,
-      what == 2 and 'lorry' or 'train', p.gap, p.speed, p.foot - p.start, p.top - p.footZ, p.deep, p.stop - p.lip - p.gap, p.ends and '' or ' on pillars', shapes.count()))
+    log('I', 'endlessSummer', string.format('jump: %d x %s, gap %.1f m, %d km/h, run-up %.0f m, ramp %.1f m high, %.0f m above the ground, then %.0f m of hard ground, %.0f m down%s, %d meshes', count,
+      what == 2 and 'lorry' or 'train', p.gap, p.speed, p.foot - p.start, p.top - p.footZ, p.deep, p.long, p.down, p.ends and '' or ', not to the bottom', shapes.count()))
     local car = be:getPlayerVehicle(0)
-    if car and M.isOn(car:getPosition()) then -- it would stand in the middle of the ramp
+    if car and covers(car:getPosition()) then -- the road has come up under it
       M.busy = false
       M.toStart()
     end

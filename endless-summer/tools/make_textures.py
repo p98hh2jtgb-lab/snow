@@ -1110,6 +1110,58 @@ def jump_lava():
     save(a[..., :3] * heat ** 1.5, 'es_jump_lava_g.color.png')
 
 
+def cracks(size, count, bend):
+    """Distance to the next crack between `count` plates, in pixels, tileable, and a random number for each plate"""
+    points = rng.random((count, 2)) * size
+    y, x = np.mgrid[0:size, 0:size].astype(float)
+    for sigma, much in ((40, bend), (9, bend * 0.3)):
+        x, y = x + noise(sigma) * much, y + noise(sigma) * much
+    near, which = cKDTree(points, boxsize=size).query(np.dstack((x % size, y % size)).reshape(-1, 2), k=2)
+    return (near[:, 1] - near[:, 0]).reshape(size, size), rng.normal(0, 1, count)[which[:, 0]].reshape(size, size)
+
+
+def jump_ground():
+    """The hard terrain behind the jump: trodden earth with stones in it, and rock. Both 6 m wide"""
+    global rng
+    rng = np.random.default_rng(83)
+
+    def save(colour, height, name, relief):
+        colour = np.clip(np.round(colour / 3) * 3, 0, 255).astype(np.uint8)
+        Image.fromarray(colour, 'RGB').save(JUMP / f'es_jump_{name}_b.color.png', optimize=True)
+        n = np.round(normals(gaussian_filter(height, 0.8, mode='wrap') * relief) / 3) * 3
+        Image.fromarray(np.clip(n, 0, 255).astype(np.uint8), 'RGB').save(JUMP / f'es_jump_{name}_nm.normal.png', optimize=True)
+
+    lumps = 0.5 * noise(26) + 0.35 * noise(9) + 0.2 * noise(3)
+    wet = np.clip(0.5 + 0.55 * noise(48), 0, 1)[..., None]
+    earth = (np.array((139, 98, 66), float) * (1 - wet) + np.array((104, 72, 49), float) * wet) * (1 + 0.075 * lumps + 0.05 * noise(1.2))[..., None]
+    height = lumps * 2.2
+    y, x = np.mgrid[0:N, 0:N].astype(float)
+    for count, small, big in ((900, 2.5, 5), (150, 6, 13)): # stones, mostly sunk in
+        for px, py, r in zip(rng.random(count) * N, rng.random(count) * N, rng.uniform(small, big, count)):
+            tone, a, flat = rng.uniform(0.75, 1.25), rng.uniform(0, math.pi), rng.uniform(0.6, 0.95)
+            w = int(r) + 3
+            ix, iy = np.arange(int(px) - w, int(px) + w + 1), np.arange(int(py) - w, int(py) + w + 1)
+            dx, dy = np.meshgrid(ix - px, iy - py)
+            u, v = dx * math.cos(a) + dy * math.sin(a), (dy * math.cos(a) - dx * math.sin(a)) / flat
+            d = np.sqrt(u * u + v * v) / r * (1 + 0.12 * np.sin(np.arctan2(v, u) * 5 + a * 9))
+            on = np.ix_(iy % N, ix % N)
+            cover = np.clip((1 - d) * r / 1.5, 0, 1)
+            round_ = np.sqrt(np.clip(1 - d * d, 0, 1))
+            earth[on] = earth[on] * (1 - cover[..., None]) + np.array((158, 132, 108), float) * tone * (0.72 + 0.34 * round_)[..., None] * cover[..., None]
+            earth[on] *= (1 - 0.35 * np.clip(1 - np.abs(d - 1.12) * 5, 0, 1) * (1 - cover))[..., None] # its shadow
+            height[on] += round_ * r * 0.55 * cover
+    save(earth, height, 'dirt', 0.55)
+
+    big, plate = cracks(N, 26, 22)
+    fine, chip = cracks(N, 240, 9)
+    layers = np.sin((np.mgrid[0:N, 0:N][0] + 26 * noise(60) + 5 * noise(12)) / N * 2 * math.pi * 9) # beds of stone, one above the other
+    dark = 0.42 * np.exp(-big / 5) + 0.22 * np.exp(-fine / 2.5)
+    light = 1 + 0.08 * plate + 0.05 * chip + 0.07 * layers + 0.06 * noise(5) + 0.05 * noise(1.1)
+    rust = np.clip(0.5 + 0.5 * noise(70), 0, 1)[..., None]
+    rock = (np.array((156, 104, 74), float) * (1 - rust) + np.array((134, 108, 90), float) * rust) * (light * (1 - dark))[..., None]
+    save(rock, 5 * (1 - np.exp(-big / 7)) + 2.2 * (1 - np.exp(-fine / 3.5)) + 1.6 * chip + 2 * layers + 1.2 * noise(4), 'rock', 0.6)
+
+
 def jump():
     global rng
     rng = np.random.default_rng(51)
@@ -1126,6 +1178,7 @@ def jump():
     ], 'trains', 2, 6)
     jump_signs()
     jump_lava()
+    jump_ground()
 
 
 def icon():

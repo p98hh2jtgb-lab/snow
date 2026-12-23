@@ -19,7 +19,7 @@
     @keyframes es-run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 
     .endless-summer .tabs { display: flex; flex: none; gap: 2px; padding: 0 8px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-    .endless-summer .tabs button { position: relative; flex: 1 1 0; min-width: 0; padding: 6px 0 5px; border-radius: 9px; font-size: 10.5px; opacity: 0.62; }
+    .endless-summer .tabs button { position: relative; flex: 1 1 0; min-width: 0; padding: 6px 0 5px; border-radius: 9px; font-size: 10px; letter-spacing: -0.01em; opacity: 0.62; }
     .endless-summer .tabs button svg { margin: 0 auto 3px; }
     .endless-summer .tabs button:hover { opacity: 1; background: rgba(255, 255, 255, 0.06); }
     .endless-summer .tabs button.on { opacity: 1; color: var(--accent); background: rgba(255, 255, 255, 0.09); }
@@ -61,6 +61,11 @@
     .endless-summer .key svg { width: 15px; height: 15px; margin: 0 auto; }
     .endless-summer .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; }
     .endless-summer .small { flex: none; padding: 3px 9px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .count { display: flex; align-items: center; gap: 4px; }
+    .endless-summer .count button { width: 30px; height: 26px; border-radius: 8px; font-size: 16px; line-height: 1; text-align: center; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .count button:hover { background: rgba(255, 255, 255, 0.2); }
+    .endless-summer .count button:disabled { opacity: 0.35; cursor: default; }
+    .endless-summer .count b { min-width: 40px; text-align: center; }
     .endless-summer .main { font-weight: 700; color: var(--ink); background: var(--accent); }
     .endless-summer .main:hover { background: var(--accent); filter: brightness(1.12); }
     .endless-summer .pair { display: flex; gap: 7px; }
@@ -70,6 +75,7 @@
     .endless-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
     .endless-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #c9f06a; }
     .endless-jump.crash span { color: #ff8a66; }
+    .endless-jump.fixed b { font-size: 10vh; color: #6dff8f; }
     @keyframes es-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
     .endless-summer .steps .off { color: #ffb4a0; }
@@ -130,10 +136,11 @@
           <div><span>Speed you need</span><span>{{ s.jumpInfo.speed }} km/h</span></div>
           <div><span>Gap</span><span>{{ s.jumpInfo.gap }} m</span></div>
           <div><span>Run-up</span><span>{{ s.jumpInfo.run }} m</span></div>
+          <div><span>Hard ground</span><span>{{ s.jumpInfo.long }} m, {{ s.jumpInfo.down }} m down</span></div>
           <div ng-if="s.jumpInfo.best"><span>Longest so far</span><span>{{ s.jumpInfo.best }} m</span></div>
         </div>
         <p class="note" ng-if="!s.enabled">Turn the mod on to build a jump.</p>
-        <p class="note" ng-if="s.enabled && !s.jumpInfo && !s.jumpBusy">Stop at the edge of a cliff with the nose of the car where you want to jump. Flat ground works too.</p>
+        <p class="note" ng-if="s.enabled && !s.jumpInfo && !s.jumpBusy">The start is where the car stands now, and the jump goes where its nose points. With a cliff 150 m ahead the ramp ends at its edge.</p>
       </div>
       <div ng-switch-when="info">
         <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
@@ -149,6 +156,7 @@
         <h4>{{ label(v) }}</h4>
         <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === value(v, $index)}" ng-click="set(v.key, value(v, $index))">{{ name }}</button></div>
       </div>
+      <div class="row" ng-if="view.page === 'jump' && s.slow"><span>It lasts</span><span class="count"><button ng-click="set('slowTime', s.slowTime - 1)" ng-disabled="s.slowTime <= 1">&minus;</button><b>{{ s.slowTime }} s</b><button ng-click="set('slowTime', s.slowTime + 1)" ng-disabled="s.slowTime >= 15">+</button></span></div>
       <h4 ng-if="view.page === 'nature' || view.page === 'roads'">{{ view.page === 'roads' ? 'Tracks' : 'Details' }}</h4>
       <label ng-repeat="w in switches" ng-if="w.page === view.page && shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
 

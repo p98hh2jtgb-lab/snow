@@ -146,5 +146,122 @@
     ],
     "annotation": "NATURE",
     "groundType": "GRAVEL"
+  },
+  "endlessSummer_jump_dirt": {
+    "class": "Material",
+    "name": "endlessSummer_jump_dirt",
+    "mapTo": "endlessSummer_jump_dirt",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/jump/es_jump_dirt_b.color.png",
+        "normalMap": "/art/endlessSummer/jump/es_jump_dirt_nm.normal.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "DIRT"
+  },
+  "endlessSummer_jump_mud": {
+    "class": "Material",
+    "name": "endlessSummer_jump_mud",
+    "mapTo": "endlessSummer_jump_mud",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/jump/es_jump_dirt_b.color.png",
+        "normalMap": "/art/endlessSummer/jump/es_jump_dirt_nm.normal.png",
+        "baseColorFactor": [
+          0.42,
+          0.36,
+          0.32,
+          1
+        ],
+        "roughnessFactor": 0.4,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "MUD"
+  },
+  "endlessSummer_jump_rock": {
+    "class": "Material",
+    "name": "endlessSummer_jump_rock",
+    "mapTo": "endlessSummer_jump_rock",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/jump/es_jump_rock_b.color.png",
+        "normalMap": "/art/endlessSummer/jump/es_jump_rock_nm.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "ROCK"
+  },
+  "endlessSummer_jump_pit": {
+    "class": "Material",
+    "name": "endlessSummer_jump_pit",
+    "mapTo": "endlessSummer_jump_pit",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.25,
+          1,
+          0.4,
+          1
+        ],
+        "emissiveFactor": [
+          0.2,
+          1,
+          0.36
+        ],
+        "emissiveIntensityNits": 900,
+        "roughnessFactor": 0.4,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessSummer_jump_log": {
+    "class": "Material",
+    "name": "endlessSummer_jump_log",
+    "mapTo": "endlessSummer_jump_log",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/bridge/es_bridge_wood_b.color.png",
+        "normalMap": "/art/endlessSummer/bridge/es_bridge_wood_nm.normal.png",
+        "baseColorFactor": [
+          0.5,
+          0.46,
+          0.42,
+          1
+        ],
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "WOOD"
   }
 }
