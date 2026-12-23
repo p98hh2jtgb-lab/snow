@@ -259,6 +259,18 @@ function level(size, water)
   t.mats = { layer('desert_sand', 'SAND'), layer('rock_cliff', 'ROCK'), layer('asphalt', 'ASPHALT'),
     layer('dirt_road', 'DIRT'), layer('BeachSand', 'SAND'), layer('grass_dry', 'GRASS'), layer('snow_deep', 'SNOW'),
     layer('dirt_loose', 'DIRT_DUSTY') }
+  -- decals on top: { material, fields }, the last three are no dirt or have their shape in the picture
+  local both = { baseColorMap = '/levels/x/b.png', opacityMap = '/levels/x/o.png', baseColorFactor = '0.9 0.6 0.4 1', normalMapStrength = '1.5' }
+  for name, f in pairs({ m_dirt_tiretracks = both, utah_asphalt_road_dirt_edge = both, m_line_white = both,
+    dirt_old = { colorMap = '/levels/x/old.dds', diffuseColor = '0.9 0.9 0.9 1' }, m_sand_tiretracks = both, wet_sand = {} }) do
+    local copy = {}
+    for k, v in pairs(f) do copy[k] = v end
+    createObject('Material', name, copy)
+    for i = 1, 3 do
+      local road = createObject('DecalRoad', name .. i .. '_road', { drivability = '-1', material = name })
+      road.edges, road.half, road.box = { vec3(0, 0, 0), vec3(0, 9, 0) }, 2, { minExtents = vec3(0, 0, 0), maxExtents = vec3(2, 9, 0) }
+    end
+  end
   shown, told, dirty = {}, {}, false
   for _, m in ipairs(t.mats) do shown[m.f.internalName] = m.f.baseColorBaseTex end
   -- a dirt track along the whole of the stripe that is called dirt_loose, and one across the desert
@@ -415,8 +427,9 @@ class ModTest(unittest.TestCase):
         self.assertIn('es_lush_b_1024', g.shown['desert_sand'])
         self.assertIn('es_moss_b_1024', g.shown['rock_cliff'])
         self.assertIn('es_lush_b_1024', g.shown['snow_deep'])
-        for track in ('asphalt', 'dirt_road', 'dirt_loose'):
-            self.assertEqual(g.shown[track], f'/levels/x/{track}.png')
+        self.assertEqual(g.shown['asphalt'], '/levels/x/asphalt.png')
+        for track in ('dirt_road', 'dirt_loose'):
+            self.assertIn('es_asphalt_b_1024', g.shown[track])
         self.assertEqual(g.terrainField('desert_sand', 'baseColorBaseTexSize'), '512')  # 256 m of 0.5 m squares
         self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry snow_deep')
         self.assertEqual(g.byName['dry_bush'].f['baseColorFactor'], '0.6000 0.5000 0.4800 1.0000')
@@ -661,7 +674,7 @@ class ModTest(unittest.TestCase):
         grip = dict(g.grip)
         for name in ('desert_sand', 'grass_dry', 'snow_deep', 'BeachSand'):
             self.assertEqual(grip[name], 'GRASS')
-        for name in ('dirt_loose', 'dirt_road', 'asphalt', 'rock_cliff'):  # the tracks stay dusty
+        for name in ('asphalt', 'rock_cliff'):
             self.assertEqual(grip[name], before[name])
         self.set('enabled', False)
         self.settle()
@@ -859,7 +872,68 @@ class ModTest(unittest.TestCase):
         self.assertEqual(classify('rocky_dirt', 'DIRT_ROCKY', False, False), 'lush')
         self.assertEqual(classify('Sandstone', 'ROCK', False, True), 'moss')
         self.assertIsNone(classify('Sandstone', 'ROCK', False, False))
-        self.assertIsNone(classify('gravel', 'GRAVEL', False, True))
+        # gravel is a road only where roads are, everything mostly under roads is one, a railway and old asphalt are not
+        for want, *a in ((None, 'gravel', 'GRAVEL'), ('road', 'gravel', 'GRAVEL', 0.2), ('road', 'dirt_gravel', 'GRAVEL'), ('road', 'Dirt', 'GRAVEL'),
+                         ('road', 'trail', 'DIRT'), ('road', 'dirt_road', ''), (None, 'railway_track', 'GRAVEL'), (None, 'old_road', 'ASPHALT_OLD'),
+                         ('lush', 'dirt_loose', 'DIRT_LOOSE', 0.3), ('road', 'dirt_loose', 'DIRT_LOOSE', 0.31), ('lush', 'dirt_grass', 'DIRT', 2),
+                         (None, 'Rock', 'ROCK', 0.9), (None, 'asphalt_dirt', 'DIRT', 0.9), ('road', 'brown_01', 'DIRT', 0.5), (None, 'BeachSand', 'SAND', 0.9)):
+            self.assertEqual(classify(a[0], a[1], True, False, *a[2:]), want, a)
+        self.assertIsNone(classify('Rock', 'ROCK', False, True, 0.9))
+        for name in ('dirt_tiretracks', 'Dirt_road_variation_03', 'm_mud_large', 'trail_01', 'dirt_road_gravels'):
+            self.assertTrue(self.g.M.isDirt(name), name)
+        for name in ('utah_asphalt_road_dirt_edge', 'm_line_white', 'm_mud_water', 'railway_gravel', 'endlessSummer_track_road', 'road_invisible', ''):
+            self.assertFalse(self.g.M.isDirt(name), name)
+
+    def test_dirt_roads(self):
+        g = self.start()
+        g.be.reloadCollision()
+        grip = dict(g.grip)
+        self.set('jungle', 0)
+        self.set('enabled', True)
+        self.settle()
+        self.assertEqual(g.calls.rebuild, 1)
+        self.assertEqual((g.lastState.counts.terrain, g.lastState.counts.roads, g.lastState.counts.decals), (4, 2, 3))
+        self.assertEqual((set(g.lastState.grounds.roads.split(', ')), g.lastState.grounds.alone), ({'dirt_road', 'dirt_loose'}, 'rock_cliff, asphalt'))
+        m = lambda name, key: g.byName[name].f[key]
+        for n, (look, model) in enumerate((('asphalt', 'ASPHALT'), ('gravel', 'GRAVEL'), ('soil', None)), 1):
+            self.set('roads', n)
+            self.settle()
+            self.assertEqual(g.calls.rebuild, n)  # one for every change
+            for name in ('dirt_road', 'dirt_loose'):
+                self.assertIn(f'es_{look}_b_1024', g.shown[name])
+                self.assertIn('es_stone_nm_1024', g.terrainField(name, 'normalDetailTex'))
+                self.assertEqual(g.grip[name], model or grip[name])
+            self.assertEqual(len({g.terrainField(n, 'normalBaseTex') for n in ('dirt_road', 'dirt_loose')}), 1)  # one set of textures
+            self.assertEqual(g.terrainField('dirt_road', 'normalMacroStrength') == '0.1 0.1', n == 1)
+            image = m('m_dirt_tiretracks', 'baseColorMap')
+            self.assertEqual(image, f'/art/endlessSummer/roads/es_road_{look}_b.color.png')
+            self.assertTrue((MOD / image.lstrip('/')).is_file())
+            self.assertEqual((m('m_dirt_tiretracks', 'opacityMap'), m('m_dirt_tiretracks', 'baseColorFactor')), ('/levels/x/o.png', '1 1 1 1'))
+            self.assertEqual(m('m_dirt_tiretracks', 'normalMapStrength'), '0.3' if n == 1 else '1.5')
+            self.assertEqual(m('dirt_old', 'colorMap'), '/levels/x/old.dds')
+            self.assertNotEqual(m('dirt_old', 'diffuseColor'), '0.9 0.9 0.9 1')
+            for name in ('utah_asphalt_road_dirt_edge', 'm_line_white'):
+                self.assertEqual(m(name, 'baseColorMap'), '/levels/x/b.png')
+        # nothing grows on them, and no plants are planted by accident
+        self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry snow_deep')
+        self.set('roads', 0)
+        self.settle()
+        for name in ('dirt_road', 'dirt_loose'):
+            self.assertEqual((g.shown[name], g.grip[name]), (f'/levels/x/{name}.png', grip[name]))
+        self.assertEqual(m('m_dirt_tiretracks', 'baseColorMap'), '/levels/x/b.png')
+        self.set('roads', 2)
+        g.frames(2)
+        g.M.onClientEndMission()
+        self.assertEqual((m('m_dirt_tiretracks', 'baseColorMap'), m('dirt_old', 'diffuseColor')), ('/levels/x/b.png', '0.9 0.9 0.9 1'))
+        g = self.start()
+        before = g.snapshot()
+        g.M.set('roads', 3)
+        self.set('enabled', True)
+        for p in self.grow():  # no palms on the roads
+            self.assertNotIn(math.floor((p.pos.x + 512) / 128), (3, 7))
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
 
     def test_quick_off_on_off_keeps_the_originals(self):
         g = self.start()
@@ -875,8 +949,10 @@ class ModTest(unittest.TestCase):
         self.set('enabled', True)
         self.settle()
         self.assertEqual(g.shown['BeachSand'], '/levels/x/BeachSand.png')
+        self.assertEqual(g.byName['m_sand_tiretracks'].f['baseColorMap'], '/levels/x/b.png')
         self.set('beaches', False)
         self.settle()
+        self.assertIn('es_road_asphalt', g.byName['m_sand_tiretracks'].f['baseColorMap'])
         self.assertIn('es_lush', g.shown['BeachSand'])
 
     def test_changing_one_setting_leaves_the_rest_alone(self):
@@ -954,11 +1030,12 @@ class ModTest(unittest.TestCase):
     def test_textures_have_the_size_their_name_says(self):
         self.start()
         lua = self.source
-        for kind in ('lush', 'moss'):
+        for kind in ('lush', 'moss', 'asphalt', 'gravel', 'soil'):
             for size in re.findall(r'\[(\d+)\]', re.search(r'BASE_SIZES = (.*)', lua)[1]):
                 self.check(f'es_{kind}_b_{size}.color.png', size)
         for size in re.findall(r'\[(\d+)\]', re.search(r'FINE_SIZES = (.*)', lua)[1]):
-            for name in (f'es_macro_b_{size}.color.png', f'es_detail_b_{size}.color.png', f'es_detail_nm_{size}.normal.png'):
+            for name in (f'es_macro_b_{size}.color.png', f'es_detail_b_{size}.color.png', f'es_detail_nm_{size}.normal.png',
+                         f'es_stone_b_{size}.color.png', f'es_stone_nm_{size}.normal.png'):
                 self.check(name, size)
 
     def check(self, name, size):

@@ -1,7 +1,8 @@
 -- Endless Summer: turns any map green, deserts and snow included.
 --
 -- Independent parts, each with apply() and revert():
---   terrain  natural terrain materials get green textures (roads and beaches stay)
+--   terrain  natural terrain materials get green textures (roads and beaches stay), dirt roads can become asphalt,
+--            gravel or dark soil
 --   grass    GroundCover objects grow low leafy plants and flowers on those materials
 --   plants   dry bushes, grass and leaves are tinted green
 --   trees    the map's own trees make room for the jungle
@@ -24,7 +25,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '0.9'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.0'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -39,6 +40,7 @@ local DEFAULTS = {
   terrain = true,
   rocks = false,    -- moss on rocks and cliffs
   beaches = true,   -- keep beach sand on maps that have water
+  roads = 1,        -- dirt roads: 0 as they are, else a number in ROAD_LOOKS
   grass = 1,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
   jungle = 1,       -- palms and tropical bushes: 0 off, 1 low, 2 medium, 3 high
   swapTrees = true, -- the jungle takes the place of the map's own trees
@@ -74,13 +76,27 @@ local OWN_FLOWERS = {
 local BASE_SIZES = { [512] = true, [1024] = true, [2048] = true, [4096] = true, [8192] = true }
 local FINE_SIZES = { [512] = true, [1024] = true, [2048] = true }
 
+-- How a painted terrain material looks and feels. The textures are es_<name>_b, `detail` is the grain close up.
+-- `flat` takes the ruts and lumps of the old ground out of the picture.
+local LOOKS = {
+  lush = { macro = '0.12 0.18', detail = 'es_detail', size = 3, strength = '0.3 0', grip = 'GRASS' },
+  moss = { macro = '0.12 0.18' }, -- rocks keep their own detail, so they still look like rock under the moss
+  asphalt = { macro = '0.06 0.08', detail = 'es_stone', size = 2, strength = '0.35 0', grip = 'ASPHALT', flat = true,
+    tint = { 0.55, 0.70, 0.95 } },
+  gravel = { macro = '0.1 0.12', detail = 'es_stone', size = 4, strength = '0.55 0', grip = 'GRAVEL', tint = { 0.85, 1, 1.2 } },
+  soil = { macro = '0.15 0.15', detail = 'es_stone', size = 3, strength = '0.4 0', tint = { 0.55, 0.52, 0.48 } },
+}
+local ROAD_LOOKS = { 'asphalt', 'gravel', 'soil' }
+local FLAT = { normalMacroStrength = '0.1 0.1', normalDetailStrength = '0.5 0', aoMacroStrength = '0.2 0.2', aoDetailStrength = '0.2 0' }
+
 local settings = {}
 local active = {}     -- part name -> key it was applied with
 local saved = {}      -- terrain: list of { id, field, value }
 local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
+local roadDirt = {}   -- the dirt materials of decal roads: { id, field, value }
 local newGrip = false -- terrain: the physics have to read the ground again
 local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
-local survey = nil    -- by terrain material name: { roadside = lies mostly under roads, area = square metres }, once per level
+local survey = nil    -- by terrain material name: { share = of it under roads, area = square metres }, once per level
 local change = nil    -- the change in progress: { todo = parts to switch on, part = the last one, fps = before it, ... }
 local steps = {}      -- frame rates measured: { label, fps, wait = ms waiting for the graphics card, off }
 local blocked = {}    -- part name -> key it was too slow with
@@ -94,7 +110,8 @@ local covers = {}     -- names of our GroundCover objects
 local env = {}        -- field -> { before, set }
 local startTimer = nil
 local lastError = nil
-local counts = { terrain = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
+local grounds = { roads = '', alone = '' } -- names of the ground materials that became a road and that were left alone
+local counts = { terrain = 0, roads = 0, decals = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
 local clock = os.clockhp or os.clock
 
 -- helpers -------------------------------------------------------------------------------------
@@ -113,28 +130,36 @@ end
 
 local PAVED = { 'asphalt', 'concrete', 'tarmac', 'pavement', 'paving', 'cobble', 'brick', 'sidewalk',
   'runway', 'parking', 'rumble', 'metal', 'wood', 'plastic', 'rubber', 'glass', 'curb', 'kerb' }
-local TRACKS = { 'road', 'track', 'path', 'trail', 'gravel', 'railway' }
+local WAYS = { 'road', 'track', 'path', 'trail' }
+local function isRail(name) return name:gsub('trail', ''):find('rail', 1, true) ~= nil end
+local UNDER_ROADS = 0.3 -- a material with more than this share under roads is a road itself
 local ROCKS = { 'rock', 'cliff', 'stone', 'boulder', 'slickrock', 'mountain' }
 local CLIFFS = { 'cliff', 'boulder', 'slickrock', 'mountain' }
 local OPEN_GROUND = { 'sand', 'dirt', 'mud', 'desert', 'dune', 'dust', 'soil', 'earth', 'clay', 'ground',
   'salt', 'playa', 'snow', 'ice', 'frost', 'forest', 'leaves', 'field' }
 
--- What a terrain material becomes: 'lush', 'moss', or nil to leave it alone.
+-- What a terrain material is: 'lush' or 'moss' for what turns green, 'road' for a dirt road, or nil to leave it alone.
 -- The name counts first, because many maps give a road and a field the same groundmodel.
-function M.classify(name, groundmodel, keepBeaches, rocks)
-  name, groundmodel = (name or ''):lower(), (groundmodel or ''):lower()
+-- `share`: how much of the material lies under roads, 1 = as much as all of it.
+function M.classify(name, groundmodel, keepBeaches, rocks, share)
+  name, groundmodel, share = (name or ''):lower(), (groundmodel or ''):lower(), share or 0
   if hasAny(name, PAVED) then return nil end
   if name:find('grass', 1, true) then return 'lush' end
-  if hasAny(name, TRACKS) then return nil end
+  local paved = hasAny(groundmodel, PAVED)
+  if isRail(name) then return nil end
+  if hasAny(name, WAYS) then return not paved and 'road' or nil end
   if name:find('beach', 1, true) and keepBeaches then return nil end
   name = name:gsub('sandstone', 'rock')
   local open = hasAny(name, OPEN_GROUND) and not hasAny(name, CLIFFS) -- "rocky_dirt" is ground, "dirt_cliff" is not
-  if not open and hasAny(name, ROCKS) then return rocks and 'moss' or nil end
-  if hasAny(groundmodel, PAVED) or hasAny(groundmodel, TRACKS) then return nil end
-  if groundmodel:find('grass', 1, true) then return 'lush' end
-  if open then return 'lush' end
-  if hasAny(groundmodel, OPEN_GROUND) then return 'lush' end
-  if hasAny(groundmodel, ROCKS) then return rocks and 'moss' or nil end
+  if not open and hasAny(name, ROCKS) then return rocks and share <= UNDER_ROADS and 'moss' or nil end
+  if paved then return nil end
+  -- gravel is a road only where roads are, it can be a quarry or the bed of a river as well
+  if name:find('gravel', 1, true) or groundmodel:find('gravel', 1, true) then return (open or share > 0.1) and 'road' or nil end
+  if hasAny(groundmodel, WAYS) then return 'road' end
+  if not open and hasAny(groundmodel, ROCKS) then return rocks and share <= UNDER_ROADS and 'moss' or nil end
+  if open or groundmodel:find('grass', 1, true) or hasAny(groundmodel, OPEN_GROUND) then
+    return share > UNDER_ROADS and 'road' or 'lush'
+  end
   return nil
 end
 
@@ -146,7 +171,7 @@ end
 -- Dirt tracks are often painted with a material that has an innocent name such as "dirt_loose". It gives itself
 -- away by where it lies: compare the area of roads on each material with the area of the material.
 local function surveyTerrain()
-  local out, area, roads = { roadside = {}, area = {} }, {}, {}
+  local out, area, roads = { share = {}, area = {} }, {}, {}
   local block = core_terrain.getTerrain()
   if not block then return out end
   local box, at = block:getWorldBox(), vec3(0, 0, 0)
@@ -173,19 +198,20 @@ local function surveyTerrain()
   end
   for i, onRoad in pairs(roads) do
     local mat = i >= 0 and i < block:getMaterialCount() and block:getMaterial(i)
-    if mat and onRoad > 0.3 * (area[i] or 0) then out.roadside[mat:getInternalName() or ''] = true end
+    if mat then out.share[mat:getInternalName() or ''] = onRoad / math.max(1, area[i] or 0) end
   end
   return out
 end
 
--- Every material painted on the map, the largest first: { mat, id, name, kind, set, square, area, slots }
+-- Every material painted on the map, the largest first: { mat, id, name, kind, road, set, square, area, slots }
+-- kind: 'lush' or 'moss' when it turns green. road: it is a dirt road
 local function terrainLayers()
   local out, seen = {}, {}
   local keepBeaches = settings.beaches and mapHasWater()
   if not survey then
     local ok, found = pcall(surveyTerrain)
     if not ok then log('W', TAG, 'could not look for dirt tracks: ' .. tostring(found)) end
-    survey = ok and found or { roadside = {}, area = {} }
+    survey = ok and found or { share = {}, area = {} }
   end
   for _, block in ipairs(objectsOf('TerrainBlock')) do
     local set, square = field(block, 'materialTextureSet'), tonumber(field(block, 'squareSize')) or 1
@@ -194,9 +220,9 @@ local function terrainLayers()
       local id = mat and mat:getId()
       if id and not seen[id] then
         local name = mat:getInternalName() or ''
-        local kind = M.classify(name, field(mat, 'groundmodelName'), keepBeaches, settings.rocks)
-        if survey.roadside[name] and not name:lower():find('grass', 1, true) then kind = nil end
-        seen[id] = { mat = mat, id = id, name = name, set = set, square = square, kind = kind,
+        local kind = M.classify(name, field(mat, 'groundmodelName'), keepBeaches, settings.rocks, survey.share[name])
+        local road = kind == 'road'
+        seen[id] = { mat = mat, id = id, name = name, set = set, square = square, kind = not road and kind or nil, road = road,
           area = survey.area[name] or 0, order = #out, slots = {} }
         out[#out + 1] = seen[id]
       end
@@ -221,53 +247,55 @@ local function setTerrainField(layer, name, value)
   layer.mat:setField(name, 0, value)
 end
 
--- Sand and dirt throw up dust under the wheels, grass does not. The tyres get the grip of grass with it.
-local function makeGrassy(layer)
-  if field(layer.mat, 'groundmodelName'):upper() == 'GRASS' then return end
-  setTerrainField(layer, 'groundmodelName', 'GRASS')
+-- Sand and dirt throw up dust under the wheels, grass and asphalt do not. The tyres get the grip that goes with it.
+local function setGrip(layer, model)
+  if not model or field(layer.mat, 'groundmodelName'):upper() == model then return end
+  setTerrainField(layer, 'groundmodelName', model)
   newGrip = true
 end
 
 -- The engine measures texture sizes in terrain squares, which are not always 1 m
 local function metres(layer, size) return tostring(math.max(1, math.floor(size / layer.square + 0.5))) end
 
-local function paintPbr(layer)
-  local set = scenetree.findObject(layer.set)
+local function paintPbr(layer, name)
+  local set, look = scenetree.findObject(layer.set), LOOKS[name]
   local base = set and pixelSize(set, 'baseTexSize')
   if not BASE_SIZES[base] then
     log('W', TAG, 'terrain "' .. layer.name .. '" left alone: base texture size ' .. tostring(base))
     return false
   end
-  setTerrainField(layer, 'baseColorBaseTex', ART .. 'terrain/es_' .. layer.kind .. '_b_' .. base .. '.color.png')
+  setTerrainField(layer, 'baseColorBaseTex', ART .. 'terrain/es_' .. name .. '_b_' .. base .. '.color.png')
   setTerrainField(layer, 'baseColorBaseTexSize', metres(layer, 256))
 
   local macro = pixelSize(set, 'macroTexSize')
   if FINE_SIZES[macro] then
     setTerrainField(layer, 'baseColorMacroTex', ART .. 'terrain/es_macro_b_' .. macro .. '.color.png')
     setTerrainField(layer, 'baseColorMacroTexSize', metres(layer, 60))
-    setTerrainField(layer, 'baseColorMacroStrength', '0.12 0.18')
+    setTerrainField(layer, 'baseColorMacroStrength', look.macro)
   end
 
-  -- rocks keep their own close-up detail, so they still look like rock under the moss
   local detail = pixelSize(set, 'detailTexSize')
-  if FINE_SIZES[detail] and layer.kind ~= 'moss' then
-    setTerrainField(layer, 'baseColorDetailTex', ART .. 'terrain/es_detail_b_' .. detail .. '.color.png')
-    setTerrainField(layer, 'baseColorDetailTexSize', metres(layer, 3))
-    setTerrainField(layer, 'baseColorDetailStrength', '0.3 0')
-    setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/es_detail_nm_' .. detail .. '.normal.png')
-    setTerrainField(layer, 'normalDetailTexSize', metres(layer, 3))
+  if FINE_SIZES[detail] and look.detail then
+    setTerrainField(layer, 'baseColorDetailTex', ART .. 'terrain/' .. look.detail .. '_b_' .. detail .. '.color.png')
+    setTerrainField(layer, 'baseColorDetailTexSize', metres(layer, look.size))
+    setTerrainField(layer, 'baseColorDetailStrength', look.strength)
+    setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/' .. look.detail .. '_nm_' .. detail .. '.normal.png')
+    setTerrainField(layer, 'normalDetailTexSize', metres(layer, look.size))
+  end
+  if look.flat then
+    for key, value in pairs(FLAT) do setTerrainField(layer, key, value) end
   end
   return true
 end
 
-local function paintClassic(layer)
-  setTerrainField(layer, 'diffuseMap', ART .. 'terrain/es_' .. layer.kind .. '_b_1024.color.png')
+local function paintClassic(layer, name)
+  setTerrainField(layer, 'diffuseMap', ART .. 'terrain/es_' .. name .. '_b_1024.color.png')
   setTerrainField(layer, 'diffuseSize', metres(layer, 256))
   return true
 end
 
--- All green ground on a map uses the very same textures. The engine packs and keeps a set for every different
--- combination, so taking over the maps of the largest green material saves video memory and loading time.
+-- All green ground on a map uses the very same textures, and so do all dirt roads. The engine packs and keeps a set for
+-- every different combination, so taking over the maps of the largest material of its kind saves video memory and loading time.
 local SHARED = {}
 for _, group in ipairs({ 'baseColor', 'normal', 'roughness', 'ao', 'height' }) do
   for _, scale in ipairs({ 'Base', 'Macro', 'Detail' }) do
@@ -311,35 +339,106 @@ local function updateTerrain()
   newGrip = false
 end
 
-local terrain = {}
+-- Dirt also lies on the ground as decal roads: tyre ruts, washed out soil, whole paths. They keep their shape, which
+-- comes from their opacity map, and get the colour of the new road.
+local DIRT = { 'dirt', 'mud', 'soil', 'sand', 'gravel', 'dust', 'clay', 'tiretrack', 'tire_track', 'tyretrack', 'tyre_track',
+  'path', 'trail' }
+local NO_DIRT = { 'line', 'paint', 'crack', 'skid', 'repair', 'water', 'puddle', 'grass', 'leaves', 'race', 'beach',
+  'marker', 'invisible', 'snow' }
 
-function terrain.key()
-  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches))
+-- Is this the name of a decal road material that shows dirt?
+function M.isDirt(name)
+  name = name:lower()
+  return hasAny(name, DIRT) and not (hasAny(name, NO_DIRT) or hasAny(name, PAVED) or isRail(name) or name:find(TAG:lower(), 1, true))
 end
 
-function terrain.apply()
-  counts.terrain = 0
-  local first = {} -- texture set -> the largest green material
-  for _, layer in ipairs(terrainLayers()) do
-    if layer.kind then
-      local model = layer.kind == 'lush' and first[layer.set]
-      local done
-      if layer.set == '' then
-        done = paintClassic(layer)
-      elseif model and model.square == layer.square then
-        done = copyLook(model, layer)
-      else
-        done = paintPbr(layer)
-        if done and layer.kind == 'lush' then first[layer.set] = layer end
+-- `sandStays`: the map keeps its beach, so what lies on the sand keeps its colour as well
+local function paintDecalRoads(name, sandStays)
+  local look, seen = LOOKS[name], {}
+  local function set(mat, key, value, default)
+    local before = field(mat, key)
+    roadDirt[#roadDirt + 1] = { id = mat:getId(), field = key, value = before ~= '' and before or default }
+    mat:setField(key, 0, value)
+  end
+  for _, road in ipairs(objectsOf('DecalRoad')) do
+    local material = field(road, 'material')
+    if not seen[material] then
+      seen[material] = true
+      local mat = M.isDirt(material) and not (sandStays and material:lower():find('sand', 1, true)) and scenetree.findObject(material)
+      local pbr = mat and field(mat, 'baseColorMap') ~= '' and field(mat, 'opacityMap') ~= ''
+      if pbr then
+        set(mat, 'baseColorMap', ART .. 'roads/es_road_' .. name .. '_b.color.png')
+        set(mat, 'baseColorFactor', '1 1 1 1', '1 1 1 1')
+        if look.flat then set(mat, 'normalMapStrength', '0.3', '1') end
+      elseif mat and field(mat, 'colorMap') ~= '' then -- picture and shape in one file, so it can only be tinted
+        set(mat, 'diffuseColor', string.format('%.2f %.2f %.2f 1', unpack(look.tint)), '1 1 1 1')
       end
-      if done then
-        if layer.kind == 'lush' then makeGrassy(layer) end
-        painted[#painted + 1] = layer
+      if pbr or mat and field(mat, 'colorMap') ~= '' then
+        mat:flush()
+        mat:reload()
+        counts.decals = counts.decals + 1
       end
     end
   end
-  counts.terrain = #painted
+end
+
+local function restoreDecalRoads()
+  local mats = {}
+  for i = #roadDirt, 1, -1 do
+    local d = roadDirt[i]
+    local mat = scenetree.findObjectById(d.id)
+    if mat then
+      mat:setField(d.field, 0, d.value)
+      mats[d.id] = mat
+    end
+  end
+  for _, mat in pairs(mats) do
+    mat:flush()
+    mat:reload()
+  end
+  roadDirt, counts.decals = {}, 0
+end
+
+local terrain = {}
+
+function terrain.key()
+  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' roads=' .. settings.roads)
+end
+
+function terrain.apply()
+  local road = ROAD_LOOKS[settings.roads]
+  local first = {} -- texture set and look -> the largest material with it
+  local names = { roads = {}, alone = {} }
+  local sandStays = false
+  counts.terrain, counts.roads = 0, 0
+  for _, layer in ipairs(terrainLayers()) do
+    local name = layer.kind or layer.road and road
+    local done
+    if name then
+      local key = layer.set .. ' ' .. name
+      local model = name ~= 'moss' and first[key]
+      if layer.set == '' then
+        done = paintClassic(layer, name)
+      elseif model and model.square == layer.square then
+        done = copyLook(model, layer)
+      else
+        done = paintPbr(layer, name)
+        if done then first[key] = layer end
+      end
+    end
+    if done then
+      setGrip(layer, LOOKS[name].grip)
+      painted[#painted + 1] = layer
+      local what = layer.road and 'roads' or 'terrain'
+      counts[what] = counts[what] + 1
+    end
+    if not done and layer.name:lower():find('beach', 1, true) then sandStays = true end
+    if layer.road and done then table.insert(names.roads, layer.name)
+    elseif not done and layer.name ~= '' then table.insert(names.alone, layer.name) end
+  end
+  grounds = { roads = table.concat(names.roads, ', '), alone = table.concat(names.alone, ', ') }
   readAgain(painted)
+  if road then paintDecalRoads(road, sandStays) end
 end
 
 function terrain.revert()
@@ -352,7 +451,8 @@ function terrain.revert()
   terrainQueue = {}
   readAgain(painted) -- shows after the next updateTerrain()
   saved, painted = {}, {}
-  counts.terrain = 0
+  counts.terrain, counts.roads, grounds = 0, 0, { roads = '', alone = '' }
+  restoreDecalRoads()
 end
 
 -- grass ---------------------------------------------------------------------------------------
@@ -652,7 +752,7 @@ function marks.revert() tracks.stop() end
 
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 local PARTS = {
-  { name = 'terrain', part = terrain, label = 'Green ground', settings = { terrain = true, rocks = true, beaches = true } },
+  { name = 'terrain', part = terrain, label = 'Green ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
@@ -672,7 +772,7 @@ end
 
 local function sendState()
   counts.jungle, counts.oldTrees = jungle.planted, jungle.taken
-  local state = { version = VERSION, counts = counts, error = lastError, level = levelLoaded(), steps = steps,
+  local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and change.part.label or 'FPS') or nil }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
@@ -745,7 +845,7 @@ local function nextPart()
     restartMeter()
   else
     log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials, %d palms and bushes, %d old trees out',
-      settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants, jungle.planted, jungle.taken))
+      settings.enabled and 'on' or 'off', counts.terrain + counts.roads, counts.grass, counts.plants, jungle.planted, jungle.taken))
     change = nil
   end
   sendState()
@@ -823,7 +923,7 @@ local function loadSettings()
     if type(value) ~= type(default) then value = default end
     settings[key] = value
   end
-  settings.grass, settings.jungle = clampLevel(settings.grass), clampLevel(settings.jungle)
+  for _, key in ipairs({ 'grass', 'jungle', 'roads' }) do settings[key] = clampLevel(settings[key]) end
 end
 
 function M.set(key, value)
@@ -861,11 +961,12 @@ function M.report()
   for _, layer in ipairs(terrainLayers()) do
     local set = layer.set ~= '' and scenetree.findObject(layer.set)
     log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s%s, set "%s" base %s macro %s detail %s, now %s', layer.name,
-      field(layer.mat, 'groundmodelName'), layer.kind or 'unchanged', survey.roadside[layer.name] and ' (under roads)' or '', layer.set,
+      field(layer.mat, 'groundmodelName'), layer.kind or layer.road and 'dirt road' or 'unchanged', string.format(' (%.0f %% under roads)', (survey.share[layer.name] or 0) * 100), layer.set,
       set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
   log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
+  log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
     log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))

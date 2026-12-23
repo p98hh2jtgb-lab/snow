@@ -21,6 +21,7 @@
     <div class="error" ng-if="s.error">{{ s.error }}</div>
     <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
     <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} green grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} palms and bushes, {{ s.counts.oldTrees }} old trees out</div>
+    <div class="info" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
     <div class="steps">
       <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
@@ -31,7 +32,7 @@
     <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
     <div ng-repeat="v in sliders">
       <div>{{ v.label }}</div>
-      <div class="levels"><button ng-repeat="name in levels" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
+      <div class="levels"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
     </div>
     <button ng-click="noon()">Set time to noon</button>
   </div>

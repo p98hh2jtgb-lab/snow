@@ -16,11 +16,12 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
         { key: 'sky', label: 'Clear summer sky' },
         { key: 'guard', label: 'Protect my FPS' }
       ]
+      var levels = ['Off', 'Low', 'Medium', 'High']
       scope.sliders = [
-        { key: 'jungle', label: 'Palms and jungle' },
-        { key: 'grass', label: 'Ground plants' }
+        { key: 'roads', label: 'Dirt roads', names: ['As is', 'Asphalt', 'Gravel', 'Soil'] },
+        { key: 'jungle', label: 'Palms and jungle', names: levels },
+        { key: 'grass', label: 'Ground plants', names: levels }
       ]
-      scope.levels = ['Off', 'Low', 'Medium', 'High']
 
       scope.set = function (key, value) {
         bngApi.engineLua('extensions.endlessSummer.set("' + key + '", ' + value + ')')

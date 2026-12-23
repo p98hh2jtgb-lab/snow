@@ -8,10 +8,11 @@ import math, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy.ndimage import gaussian_filter
+from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS, TRACKS = ART / 'terrain', ART / 'grass', ART / 'tracks'
+TERRAIN, GRASS, TRACKS, ROADS = ART / 'terrain', ART / 'grass', ART / 'tracks', ART / 'roads'
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -26,14 +27,14 @@ def noise(sigma):
 def save_sizes(arr, name, kind, sizes):
     img = Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8), 'RGB')
     for size in sizes:
-        mode = Image.LANCZOS if size < N else Image.NEAREST  # repeated texels keep the big files small
+        mode = Image.LANCZOS if size < img.width else Image.NEAREST  # repeated texels keep the big files small
         img.resize((size, size), mode).save(TERRAIN / f'{name}_{size}.{kind}.png', optimize=True)
 
 
-def base(name, main, patch, amount):
+def base(name, main, patch, amount, coarse=0.05, fine=0.03):
     main, patch = np.array(main, float), np.array(patch, float)
     mix = np.clip(0.5 + 0.5 * noise(60), 0, 1)[..., None] * amount
-    light = 1 + 0.05 * noise(18)[..., None] + 0.03 * noise(5)[..., None]
+    light = 1 + coarse * noise(18)[..., None] + fine * noise(5)[..., None]
     save_sizes((main * (1 - mix) + patch * mix) * light, name, 'color', (512, 1024, 2048, 4096, 8192))
 
 
@@ -53,6 +54,14 @@ def blades(count, length):
     return gaussian_filter(np.asarray(img, float), 0.7, mode='wrap')
 
 
+def normals(h):
+    """Normal map of a tileable height field, in pixels"""
+    dx = (np.roll(h, 1, 1) - np.roll(h, -1, 1)) / 2
+    dy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) / 2
+    n = np.dstack((dx, dy, np.ones_like(dx)))
+    return n / np.linalg.norm(n, axis=2, keepdims=True) * 127.5 + 127.5
+
+
 def terrain():
     base('es_lush_b', (72, 98, 40), (92, 112, 48), 0.9)
     base('es_moss_b', (98, 104, 76), (78, 98, 50), 0.9)
@@ -61,12 +70,7 @@ def terrain():
     h = blades(26000, 34)
     grey = 127.5 + (h - h.mean()) / h.std() * 34
     save_sizes(np.repeat(grey[..., None], 3, 2), 'es_detail_b', 'color', (512, 1024, 2048))
-    s = gaussian_filter(h, 1.0, mode='wrap') / 255 * 9
-    dx = (np.roll(s, 1, 1) - np.roll(s, -1, 1)) / 2
-    dy = (np.roll(s, -1, 0) - np.roll(s, 1, 0)) / 2
-    n = np.dstack((dx, dy, np.ones_like(dx)))
-    n /= np.linalg.norm(n, axis=2, keepdims=True)
-    save_sizes(n * 127.5 + 127.5, 'es_detail_nm', 'normal', (512, 1024, 2048))
+    save_sizes(normals(gaussian_filter(h, 1.0, mode='wrap') / 255 * 9), 'es_detail_nm', 'normal', (512, 1024, 2048))
 
 
 # grass atlas: 2 x 2 cells, short / tall / yellow flowers / mixed flowers
@@ -159,6 +163,36 @@ def tracks():
         Image.fromarray(o, 'L').save(TRACKS / f'es_track_{name}_o.data.png', optimize=True)
 
 
+def stones(size, gap):
+    """Pebbles packed side by side, seen from above: their grey and their height, both tileable."""
+    count = int((size / gap) ** 2)
+    points = rng.random((count, 2)) * size
+    y, x = np.mgrid[0:size, 0:size] + 0.5
+    near, which = cKDTree(points, boxsize=size).query(np.dstack((x, y)).reshape(-1, 2), k=2)
+    height = np.clip((near[:, 1] - near[:, 0]) / gap * 1.6, 0, 1).reshape(size, size) ** 0.6
+    tone = rng.normal(0, 1, count)[which[:, 0]].reshape(size, size)
+    return 127.5 + 24 * tone + 60 * (height - height.mean()), height
+
+
+# What the dirt roads can become: colour, colour of the patches. The grain on top is the same for all.
+ROAD_LOOKS = {'asphalt': ((78, 78, 80), (66, 67, 70)), 'gravel': ((122, 117, 106), (104, 99, 89)), 'soil': ((74, 55, 38), (92, 71, 48))}
+
+
+def roads():
+    global rng
+    rng = np.random.default_rng(11)  # the same result alone or after the others
+    grey, height = stones(512, 5)
+    save_sizes(np.repeat(np.clip(grey, 0, 255)[..., None], 3, 2), 'es_stone_b', 'color', (512, 1024, 2048))
+    save_sizes(normals(gaussian_filter(height, 0.7, mode='wrap') * 1.6), 'es_stone_nm', 'normal', (512, 1024, 2048))
+    grain = gaussian_filter(stones(256, 5)[0], 0.8, mode='wrap')
+    for name, (main, patch) in ROAD_LOOKS.items():
+        base(f'es_{name}_b', main, patch, 0.8, 0.03, 0)
+        # for the decal roads that lie on the terrain, the shape comes from their own opacity map
+        mean = (np.array(main, float) * 0.6 + np.array(patch, float) * 0.4)
+        colour = mean * (1 + 0.0022 * (grain - grain.mean()))[..., None]
+        Image.fromarray(np.clip(colour + 0.5, 0, 255).astype(np.uint8), 'RGB').save(ROADS / f'es_road_{name}_b.color.png', optimize=True)
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -172,7 +206,9 @@ if __name__ == '__main__':
     TERRAIN.mkdir(parents=True, exist_ok=True)
     GRASS.mkdir(parents=True, exist_ok=True)
     TRACKS.mkdir(parents=True, exist_ok=True)
+    ROADS.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
     tracks()
     icon()
+    roads()

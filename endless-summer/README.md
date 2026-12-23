@@ -1,15 +1,20 @@
 # Endless Summer
 
-BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow included: green ground covered with low leafy plants, palms and tropical bushes everywhere, a clear sky. Roads, dirt tracks and beaches stay. Everything goes back when it is switched off.
+BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow included: green ground covered with low leafy plants, palms and tropical bushes everywhere, a clear sky. Dirt roads become asphalt, gravel or dark soil, or stay as they are. Paved roads and beaches stay. Everything goes back when it is switched off.
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island. They are used by path, not copied into the mod.
 
-**Status: 0.9, not tried in the game yet** (only against the fake engine in `tests/`). 0.8 was tried in the game on a Utah-like map with an 8 GB card: 97 FPS standing, about 60 while the tyres left tracks, back to normal within a second on asphalt. The panel showed 3.6 ms per frame for the tracks.
+**Status: 1.0, not tried in the game yet** (only against the fake engine in `tests/`). 0.9 was tried in the game on a Utah-like map with an 8 GB card: 91 FPS with everything on, and driving on grass no longer costs frames.
 
-New in 0.9:
+New in 1.0:
 
-- **Leaving tracks no longer slows the game down as it did.** 0.7 and 0.8 set the material of the prints again for every single one. In the open source version of the engine that builds the whole material anew each time. Now it is set once, when the tracks are switched on.
-- The panel splits the time for the tracks: all of it, and in brackets the prints and the old stretches.
+- **Dirt roads** can be **Asphalt** (the default), **Gravel**, **Soil** (dark, like a jungle path) or **As is**. With asphalt and gravel the tyres get the grip that goes with it, and asphalt gives no dust.
+- Two things change: the ground materials that are dirt roads (named like one, or lying mostly under the map's roads), and the dirt drawn on the ground as decal roads, such as tyre ruts. The decal roads keep their shape and get the colour of the new road.
+- The panel lists which ground materials became roads and which were left alone.
+
+Since 0.9:
+
+- **Leaving tracks does not slow the game down.** The material of the prints is set once, when the tracks are switched on, not again for every print.
 
 Since 0.8:
 
@@ -26,7 +31,7 @@ Since 0.6:
 
 Since 0.5:
 
-- **No dust on grass:** the green ground gets the game's own `GRASS` ground model, so the tyres throw up bits of grass and have the grip of grass. Dirt tracks, sand beaches and roads keep theirs.
+- **No dust on grass:** the green ground gets the game's own `GRASS` ground model, so the tyres throw up bits of grass and have the grip of grass. Sand beaches and paved roads keep theirs.
 - Tyre tracks stay until the mod is switched off or the map ends. After about 3 to 5 km on grass the oldest go.
 - Tall things the mod did not recognise as trees are listed in the panel after **Still standing**.
 
@@ -36,7 +41,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.9**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.0**.
 
 A key can be bound under Options > Controls > Gameplay.
 
@@ -50,9 +55,13 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - Plants can poke through a dirt track that lies on the same ground material as the land around it.
 - Low plants grow only on the map's terrain, not on static meshes such as Utah's cliffs.
 - Low plants grow on the four largest green materials of a map.
+- An old dirt decal that has its picture and its shape in one file can only be tinted, so it may not match the new road exactly.
+- The dirt edge that belongs to a paved road stays as it is.
 - Palm trunks stop a car, bushes do not.
 
 ## If something looks wrong
+
+If a dirt road did not change, look at the line **Dirt roads** in the panel: the names after **Left alone** are the ground materials the mod did not touch.
 
 The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. They were measured once, right after the part came on, usually with the car standing. They do not change while you drive. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
 
