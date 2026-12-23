@@ -19,7 +19,7 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
       var levels = ['Off', 'Low', 'Medium', 'High']
       scope.sliders = [
         { key: 'roads', label: 'Dirt roads', names: ['As is', 'Asphalt', 'Gravel', 'Soil'] },
-        { key: 'water', label: 'Rivers and water', names: ['As is', 'Lagoon', 'Blue', 'Green'] },
+        { key: 'water', label: 'Rivers and water', names: ['As is', 'Lagoon', 'Blue', 'Green', 'Lava'] },
         { key: 'jungle', label: 'Palms and jungle', names: levels },
         { key: 'grass', label: 'Ground plants', names: levels }
       ]

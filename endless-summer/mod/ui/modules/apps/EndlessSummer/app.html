@@ -7,7 +7,8 @@
     .endless-summer .main { min-height: 36px; margin-bottom: 6px; font-weight: 700; }
     .endless-summer label { display: flex; justify-content: space-between; align-items: center; margin: 0; min-height: 25px; cursor: pointer; }
     .endless-summer input { width: 18px; height: 18px; margin: 0; }
-    .endless-summer .levels { display: flex; gap: 4px; margin: 2px 0 6px; }
+    .endless-summer .levels { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 6px; }
+    .endless-summer .levels button { flex: 1 1 auto; width: auto; padding: 2px 4px; }
     .endless-summer .info { margin-bottom: 6px; font-size: 12px; opacity: 0.8; }
     .endless-summer .steps { margin-bottom: 6px; font-size: 12px; }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; }
@@ -22,7 +23,7 @@
     <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
     <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} green grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} palms and bushes, {{ s.counts.oldTrees }} old trees out</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</div>
-    <div class="info" ng-if="s.enabled && !s.busy && s.water">Rivers and water: {{ s.counts.water || 'none on this map' }}</div>
+    <div class="info" ng-if="s.enabled && !s.busy && s.water">Rivers and water: {{ s.counts.water || 'none on this map' }}{{ s.water === 4 && s.counts.water ? ' of lava, cars explode in it' : '' }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
     <div class="steps">
       <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>

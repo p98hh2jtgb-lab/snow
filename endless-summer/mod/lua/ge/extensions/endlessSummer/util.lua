@@ -2,8 +2,8 @@
 
 local M = {}
 
-function M.field(obj, name)
-  local ok, value = pcall(function() return obj:getField(name, 0) end)
+function M.field(obj, name, index)
+  local ok, value = pcall(function() return obj:getField(name, index or 0) end)
   return ok and value ~= nil and tostring(value) or ''
 end
 

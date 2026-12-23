@@ -198,6 +198,7 @@ WATER_LOOKS = {
     'lagoon': ((0, (160, 222, 204)), (0.12, (92, 206, 196)), (0.4, (34, 172, 184)), (1, (14, 122, 158))),
     'blue': ((0, (122, 180, 204)), (0.12, (60, 132, 182)), (0.4, (26, 96, 160)), (1, (12, 60, 122))),
     'green': ((0, (142, 182, 132)), (0.12, (76, 142, 98)), (0.4, (38, 116, 78)), (1, (18, 78, 56))),
+    'lava': ((0, (58, 12, 4)), (0.03, (112, 20, 5)), (0.12, (164, 34, 7)), (0.4, (150, 28, 6)), (1, (138, 24, 6))), # dark crust at the shore
 }
 
 
@@ -207,6 +208,29 @@ def water():
         row = np.stack([np.interp(x, [s[0] for s in stops], [s[1][i] for s in stops]) for i in range(3)], 1)
         img = np.repeat((row + 0.5).astype(np.uint8)[None], 16, 0)
         Image.fromarray(img, 'RGB').save(WATER / f'es_water_{name}_b.color.png', optimize=True)
+
+
+def lava():
+    """The glowing cracks between plates of crust. The water shader adds it to the colour, twice in two sizes."""
+    size, n = 512, 26
+    rng = np.random.default_rng(7)
+    points = rng.random((n, 2)) * size
+    tree = cKDTree(np.concatenate([points + (i * size, j * size) for i in (-1, 0, 1) for j in (-1, 0, 1)]))
+
+    def wave(sigma):
+        w = gaussian_filter(rng.standard_normal((size, size)), sigma, mode='wrap')
+        return w / w.std()
+
+    y, x = np.mgrid[:size, :size].astype(float)
+    x, y = x + wave(14) * 7 + wave(4) * 1.6, y + wave(14) * 7 + wave(4) * 1.6
+    near, _ = tree.query(np.stack([x, y], -1).reshape(-1, 2), k=2)
+    gap = (near[:, 1] - near[:, 0]).reshape(size, size)
+    wide = 5 + 3 * np.clip(wave(40), -1, 1.5)
+    heat = np.clip(np.exp(-gap / wide) + 0.35 * np.exp(-gap / (wide * 4)), 0, 1) # a thin core and the glow around it
+    stops = ((0, (120, 14, 0)), (0.35, (214, 58, 4)), (0.7, (255, 142, 18)), (1, (255, 216, 64)))
+    colour = np.stack([np.interp(heat, [s[0] for s in stops], [s[1][i] for s in stops]) for i in range(3)], -1)
+    img = np.dstack([colour, 255 * np.clip(heat * 1.15 - 0.06, 0, 1)])
+    Image.fromarray((img + 0.5).astype(np.uint8), 'RGBA').save(WATER / 'es_lava_b.color.png', optimize=True)
 
 
 def icon():
@@ -227,3 +251,4 @@ if __name__ == '__main__':
     icon()
     roads()
     water()
+    lava()

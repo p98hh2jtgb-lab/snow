@@ -14,12 +14,12 @@ os.clock = function() now = now + 1e-6 return now end
 function frameTime() return 0.02 end
 local O = {}
 O.__index = O
-function O:getField(k) return self.f[k] or '' end
+function O:getField(k, i) return self.f[(i or 0) > 0 and k .. '#' .. i or k] or '' end
 function O:setField(k, i, v)
   assert(type(v) == 'string', k .. ' must be set as a string')
   if self.name and k == 'material' then calls.newMaterial = calls.newMaterial + 1 end -- the engine builds it anew, slow
   if self.name then calls.set = calls.set + 1 end
-  if self.class == 'GroundCover' then self.f[k .. '#' .. i] = v else self.f[k] = v end
+  if self.class == 'GroundCover' or i > 0 then self.f[k .. '#' .. i] = v else self.f[k] = v end
 end
 function O:getId() return self.id end
 function O:getName() return self.name end
@@ -109,7 +109,9 @@ be = { reloadCollision = function()
   calls.collision = calls.collision + 1
   grip = {}
   for i, m in ipairs(byName.theTerrain.mats) do grip[m.f.internalName] = m.f.groundmodelName end
-end, getPlayerVehicle = function() return car end }
+end, getPlayerVehicle = function() return car end,
+queueAllObjectLua = function(_, text) toCars[#toCars + 1] = text end }
+toCars = {}
 function newCar(x, y)
   car = { x = x, y = y, z = 10, high = 0, turn = 0 }
   local nodes = { [0] = { -0.9, 1.3 }, { -0.7, 1.3 }, { 0.9, 1.3 }, { 0.7, 1.3 }, { -0.9, -1.3 }, { -0.7, -1.3 }, { 0.9, -1.3 }, { 0.7, -1.3 } }
@@ -297,7 +299,9 @@ function level(size, water)
   -- Utah's river, and a waterfall
   for name, ripple in pairs({ theRiver = 'levels/Utah/art/water/ripple4.dds', theFall = 'core/art/water/waterfall_foam_n.dds' }) do
     local river = createObject('River', name, { baseColor = '248 208 169 255', depthGradientMax = '5', waterFogDensity = '2', waterFogDensityOffset = '0',
-      depthGradientTex = '/levels/Utah/art/water/depthcolor_ramp.png', underwaterColor = '148 119 80 240', rippleTex = ripple, reflectivity = '0.5', flowMagnitudePhysics = '2.75' })
+      depthGradientTex = '/levels/Utah/art/water/depthcolor_ramp.png', underwaterColor = '148 119 80 240', rippleTex = ripple, reflectivity = '0.5', flowMagnitudePhysics = '2.75',
+      emissive = '0', specularColor = '1 1 1 1', specularPower = '1200', foamTex = 'core/art/water/foam.dds', overallFoamOpacity = '2', foamMaxDepth = '0.75',
+      rippleSpeed = '-1.2', ['rippleSpeed#1'] = '0.07', ['rippleSpeed#2'] = '0.017', overallWaveMagnitude = '0.1' })
     river.strip, river.nodes = river.f.depthGradientTex, { vec3(-512, 400, 5), vec3(-300, 400, 5) } -- 40 m wide
   end
   createObject('Material', 'dry_bush', { version = '1.5', alphaTest = '1', baseColorFactor = '1 0.5 1 1', baseColorMap = '/levels/x/art/bush.png' })
@@ -378,6 +382,34 @@ end
 '''
 
 
+# The Lua of a car: 400 parts between 0 and 1.5 m, `high` is where its middle is, `surface` how high the lava stands
+CAR = r'''
+surface, high, asked, blasts, bangs, broken, sound, warnings, burning = -9, 0.7, 0, 0, 0, 0, 0, 0, false
+function nop() end
+function vec3(x, y, z) return { x = x, y = y, z = z } end
+function log(level) if level ~= 'I' then warnings = warnings + 1 end end
+function failing() error('no fuel') end
+v = { data = { nodes = {}, refNodes = { [0] = { ref = 0, back = 1 } } } }
+for i = 0, 399 do v.data.nodes[i] = { cid = i, z = i / 399 * 1.5 } end
+obj = {
+  inWater = function(self, cid) assert(self == obj) asked = asked + 1 return v.data.nodes[cid].z < surface end,
+  getPosition = function() return vec3(100, 200, high) end,
+  getInitialLength = function() return 4.5 end, getInitialWidth = function() return 1.9 end, getInitialHeight = function() return 1.5 end,
+  addParticleByNodesRelative = function(self, a, b, speed, kind, width, count) assert(self == obj and a ~= b and v.data.nodes[a] and v.data.nodes[b] and count) end,
+  getEnvTemperature = function(self) assert(self == obj) return 293 end,
+}
+beamstate = {
+  addPlanet = function(c, radius, mass, time) assert(radius == 5 and time == 0.2) blasts, center = blasts + 1, { z = c.z, mass = mass } end,
+  breakAllBreakgroups = function() broken = broken + 1 end }
+sounds = { playSoundOnceFollowNode = function(event, node, volume) assert(v.data.nodes[node]) sound = sound + 1 end }
+controller = { getController = function(name) return name == 'playerController' and walking or nil end }
+-- like the game's: under water the fire goes out
+fire = { updateGFX = function() assert(obj:getEnvTemperature() == 293) burning = hot and not obj:inWater(0) or false end,
+  explodeVehicle = function() bangs, hot = bangs + 1, true end }
+function drive(n) for _ = 1, n do lava.updateGFX(0.02) fire.updateGFX(0.02) end end
+'''
+
+
 # Two definitions in the form of the game's items.level.json
 JUNGLE_ITEMS = '\n'.join(json.dumps(d) for d in [
     {'class': 'Forest', 'name': 'theForest'},
@@ -429,8 +461,10 @@ class ModTest(unittest.TestCase):
     def set(self, key, value):
         self.g.M.set(key, value)
 
+    lua = None  # a test of a car alone has no map
+
     def tearDown(self):
-        self.assertEqual(self.lua.globals().errors(), '')
+        self.assertEqual(self.lua and self.lua.globals().errors() or '', '')
 
     def test_on_then_off_restores_everything(self):
         g = self.start()
@@ -917,7 +951,19 @@ class ModTest(unittest.TestCase):
             self.assertEqual((river.f['baseColor'], river.f['depthGradientMax'], river.f['reflectivity'], river.f['flowMagnitudePhysics']), ('255 255 255 255', '15', '0.35', '2.75'))
             self.assertEqual(fall.f['baseColor'], '248 208 169 255')
         self.assertEqual(g.calls.rebuild, rebuilds)  # the ground has nothing to do with it
+        self.set('water', 4)
+        self.settle()
+        self.assertEqual(g.lastState.counts.water, 3)
+        for w in (river, sea, fall):  # no white waterfall above lava
+            self.assertEqual((w.strip, w.f['foamTex']), ('/art/endlessSummer/water/es_water_lava_b.color.png', '/art/endlessSummer/water/es_lava_b.color.png'))
+            self.assertTrue((MOD / w.strip.lstrip('/')).is_file())
+        with Image.open(MOD / river.f['foamTex'].lstrip('/')) as img:
+            self.assertEqual((img.size, img.mode), ((512, 512), 'RGBA'))
+        self.assertEqual((river.f['emissive'], river.f['rippleSpeed'], river.f['rippleSpeed#1'], river.f['rippleSpeed#2']), ('1', '-0.04', '0.02', '0.008'))
+        self.assertIsNone(sea.f['emissive'])  # a field the game does not tell could not be put back
+        self.assertEqual(list(g.toCars.values()), ['extensions.load("endlessSummer_lava")'])
         self.set('water', 0)
+        self.assertEqual(list(g.toCars.values())[1:], ['extensions.unload("endlessSummer_lava")'])
         self.assertEqual((river.strip, river.f['waterFogDensity'], g.lastState.counts.water), ('/levels/Utah/art/water/depthcolor_ramp.png', '2', 0))
         self.set('water', 2)
         self.settle()
@@ -989,6 +1035,82 @@ class ModTest(unittest.TestCase):
             g.frames(frames)  # switched off again half way
         self.settle()
         self.assertEqual(g.snapshot(), before)
+
+    def test_cars_that_come_later_know_the_lava(self):
+        g = self.start()
+        g.objects[901] = self.lua.execute('told901 = {} return { queueLuaCommand = function(_, text) told901[#told901 + 1] = text end }')
+        g.M.onVehicleSpawned(901)
+        self.set('water', 4)
+        self.set('enabled', True)
+        self.settle()
+        self.assertEqual(len(g.told901), 0)
+        g.M.onVehicleSpawned(901)
+        self.assertEqual(list(g.told901.values()), ['extensions.load("endlessSummer_lava")'])
+        self.assertTrue((MOD / 'lua/vehicle/extensions/endlessSummer/lava.lua').is_file())  # where the game looks for that name
+        g.objects[901] = None
+        self.set('water', 9)
+        self.assertEqual(g.lastState.water, 4)
+        self.set('roads', 9)
+        self.assertEqual(g.lastState.roads, 3)
+        self.set('water', 1)
+        self.settle()
+        self.assertEqual(g.toCars[2], 'extensions.unload("endlessSummer_lava")')
+
+    def lava_car(self, walking=False, burns=True):
+        """The Lua of one car with 400 parts, with the lava part loaded"""
+        lua = LuaRuntime()
+        lua.execute(CAR)
+        g = lua.globals()
+        g.walking = walking
+        if not burns:
+            g.fire.updateGFX = g.nop
+        g.lava = lua.execute((MOD / 'lua/vehicle/extensions/endlessSummer/lava.lua').read_text())
+        g.lava.onExtensionLoaded()
+        return g
+
+    def test_car_explodes_in_lava(self):
+        g = self.lava_car()
+        g.drive(300)
+        self.assertEqual((g.blasts, g.bangs, g.broken), (0, 0, 0))
+        self.assertGreater(g.asked, 400)
+        self.assertLessEqual(g.asked, 300 * 16)  # not every part in every frame
+        g.surface = 0.05  # only the tyres are wet
+        g.drive(25)
+        self.assertEqual((g.blasts, g.bangs, g.broken, g.sound), (1, 1, 1, 1))
+        self.assertLess(g.center.z, g.high - 1)  # from below
+        self.assertLess(g.center.mass, 0)  # away from there
+        self.assertTrue(g.burning)  # though it lies in what is water for the game
+        g.drive(200)
+        self.assertEqual((g.blasts, g.bangs), (1, 1))  # once
+        self.assertTrue(g.burning)
+        g.surface = -9
+        g.lava.onReset()
+        g.drive(100)
+        self.assertEqual(g.blasts, 1)
+        g.surface = 1
+        g.fire.updateGFX()
+        self.assertFalse(g.burning)  # the fire is the game's own again
+        g.lava.onReset()
+        g.drive(15)
+        self.assertEqual(g.blasts, 1)  # some time to get away
+        g.drive(60)
+        self.assertEqual((g.blasts, g.burning), (2, True))
+        g.lava.onExtensionUnloaded()
+        g.fire.updateGFX()
+        self.assertFalse(g.burning)
+        self.assertEqual(g.warnings, 0)
+
+    def test_lava_and_people_on_foot_or_things_without_fuel(self):
+        g = self.lava_car(walking=True)
+        g.surface = 1
+        g.drive(100)
+        self.assertEqual((g.blasts, g.asked), (0, 0))
+        g = self.lava_car(burns=False)
+        g.surface = 1
+        g.beamstate.breakAllBreakgroups = None
+        g.fire.explodeVehicle = g.failing
+        g.drive(100)
+        self.assertEqual((g.blasts, g.sound, g.warnings), (1, 1, 1))  # one thing that fails does not stop the others
 
     def test_beach_stays_sandy_only_with_water(self):
         g = self.start(water=-5)

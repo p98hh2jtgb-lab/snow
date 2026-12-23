@@ -8,7 +8,7 @@
 --   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
---   water    rivers, lakes and the sea get a summer colour (endlessSummer/water.lua)
+--   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
@@ -27,7 +27,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.1'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.2'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -924,7 +924,8 @@ local function revertAll(leaving)
   sendState()
 end
 
-local function clampLevel(value) return math.max(0, math.min(#COVER_LEVELS, math.floor(value))) end
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4 }
+local function clampLevel(key, value) return math.max(0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
@@ -935,7 +936,7 @@ local function loadSettings()
     if type(value) ~= type(default) then value = default end
     settings[key] = value
   end
-  for _, key in ipairs({ 'grass', 'jungle', 'roads', 'water' }) do settings[key] = clampLevel(settings[key]) end
+  for key in pairs(HIGHEST) do settings[key] = clampLevel(key, settings[key]) end
 end
 
 function M.set(key, value)
@@ -943,7 +944,7 @@ function M.set(key, value)
     log('E', TAG, 'unknown setting or wrong type: ' .. tostring(key))
     return
   end
-  if type(value) == 'number' then value = clampLevel(value) end
+  if HIGHEST[key] then value = clampLevel(key, value) end
   settings[key] = value
   for _, p in ipairs(PARTS) do
     if p.settings[key] or key == 'enabled' or key == 'guard' then blocked[p.name] = nil end
@@ -1049,6 +1050,7 @@ function M.onExtensionLoaded()
 end
 
 M.onClientStartMission = scheduleStart
+function M.onVehicleSpawned(id) water.onVehicleSpawned(scenetree.findObjectById(id)) end
 function M.onClientEndMission()
   revertAll(true)
   terrainQueue, plantQueue, newGrip = {}, {}, false
