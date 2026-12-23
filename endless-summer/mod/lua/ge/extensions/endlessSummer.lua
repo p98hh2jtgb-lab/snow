@@ -8,6 +8,7 @@
 --   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
+--   jump     a run-up, a ramp, trains above lava and a landing at the place the player chose (endlessSummer/jump.lua)
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
 --   bridge   one bridge, chosen by the player, gets a new design (endlessSummer/bridge.lua)
@@ -21,6 +22,7 @@
 local util = require('ge/extensions/endlessSummer/util')
 local autumn = require('ge/extensions/endlessSummer/autumn')
 local bridge = require('ge/extensions/endlessSummer/bridge')
+local jump = require('ge/extensions/endlessSummer/jump')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local leaves = require('ge/extensions/endlessSummer/leaves')
 local placed = require('ge/extensions/endlessSummer/placed')
@@ -36,7 +38,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.6'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.7'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -61,6 +63,10 @@ local DEFAULTS = {
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
   bridge = 0,       -- the bridge the player chose: 0 as it is, else a number in DESIGNS of bridge.lua
+  jump = 0,         -- the big jump at the place the player chose: 0 none, 1 over trains, 2 over lorries (endlessSummer/jump.lua)
+  jumpCount = 6,    -- over how many
+  slow = 2,         -- slow motion in the air: 0 none, 1 half the speed, 2 a quarter, 3 an eighth
+  ring = false,     -- a ring of fire above them
   keep = true,      -- bridges the player placed are remembered and put back (endlessSummer/placed.lua), also with the summer off
   tracks = true,    -- tyre tracks on the green ground
   leaves = true,    -- falling leaves, only in autumn
@@ -873,6 +879,25 @@ end
 function span.apply() bridge.start(bridgeSpot(), settings.bridge) end
 function span.revert(leaving) bridge.stop(leaving) end
 
+-- the jump --------------------------------------------------------------------------------------
+
+local leap = {}
+
+-- Where the player stood on this map and which way he looked, { x, y, z, tx, ty }, or nil
+local function jumpSpot()
+  local at = settings.jumps[getMissionFilename()]
+  if type(at) ~= 'table' then return nil end
+  for i = 1, 5 do if not tonumber(at[i]) then return nil end end
+  return at
+end
+
+function leap.key()
+  local at = jumpSpot()
+  return settings.jump > 0 and at and string.format('%d %d %s %.2f %.2f %.2f %.4f %.4f', settings.jump, settings.jumpCount, tostring(settings.ring), at[1], at[2], at[3], at[4], at[5])
+end
+function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring) end
+function leap.revert(leaving) jump.stop(leaving) end
+
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 -- autumn: its label in autumn
 local PARTS = {
@@ -880,6 +905,7 @@ local PARTS = {
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'water', part = waters, label = 'Water', settings = { water = true } },
   { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true } }, -- before the trees, so none grows into a tower
+  { name = 'jump', part = leap, label = 'Jump', settings = { jump = true, jumpCount = true, ring = true } }, -- the same
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
   { name = 'jungle', part = palms, label = 'Palms', autumn = 'Autumn trees', settings = { swapTrees = true, jungle = true } },
@@ -902,7 +928,8 @@ local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
   local state = { version = VERSION, counts = counts, error = lastError, hidden = hidden, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
-    bridgeInfo = bridge.info, bridgeProblem = bridge.problem, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
+    bridgeInfo = bridge.info, bridgeProblem = bridge.problem, jumpInfo = jump.info, jumpProblem = jump.problem, jumpBusy = jump.busy, jumpPlace = levelLoaded() and jumpSpot() ~= nil,
+    placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -1043,8 +1070,8 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8 }
-local function clampLevel(key, value) return math.max(key == 'season' and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8, jump = 2, jumpCount = 12, slow = 3 }
+local function clampLevel(key, value) return math.max((key == 'season' or key == 'jumpCount') and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
@@ -1058,6 +1085,7 @@ local function loadSettings()
   end
   for key in pairs(HIGHEST) do settings[key] = clampLevel(key, settings[key]) end
   settings.bridges = type(file.bridges) == 'table' and file.bridges or {} -- level -> spot on its bridge
+  settings.jumps = type(file.jumps) == 'table' and file.jumps or {} -- level -> spot and way of its jump
 end
 
 function M.set(key, value)
@@ -1079,6 +1107,30 @@ function M.set(key, value)
   sync()
   sendState()
 end
+
+-- The button "Build it here": the car stands at the edge, its nose shows the way
+function M.jumpHere()
+  local car = levelLoaded() and be:getPlayerVehicle(0)
+  if not car then
+    jump.problem = jump.NONE
+    return sendState()
+  end
+  local p, d = car:getPosition(), car:getDirectionVector()
+  local l = math.sqrt(d.x * d.x + d.y * d.y)
+  if jump.busy or l < 0.1 then return end
+  if jump.isOn(p) then -- it stands already, and the car is on it
+    jump.problem = jump.HERE
+    return sendState()
+  end
+  settings.jumps[getMissionFilename()] = { p.x, p.y, p.z, d.x / l, d.y / l }
+  for _, part in ipairs(PARTS) do
+    if part.name == 'jump' then switchOff(part) end -- also the same place gets another try
+  end
+  M.set('jump', math.max(1, settings.jump))
+end
+
+-- The button "Car to the start"
+function M.jumpStart() attempt('jump', jump.toStart) end
 
 -- The button "Forget them": the bridges placed on this map are not put back any more
 function M.forget()
@@ -1141,6 +1193,9 @@ function M.report()
   local at, info = bridgeSpot(), bridge.info
   log('I', TAG, 'bridge: ' .. (at and string.format('chosen at %.1f %.1f %.1f, ', at[1], at[2], at[3]) or 'none chosen, ')
     .. (info and string.format('design %d, %d m, %d arches, %d lamps', settings.bridge, info.length, info.arches, info.lamps) or bridge.problem or 'as it is'))
+  local j = jump.info
+  log('I', TAG, 'jump: ' .. (j and string.format('%d x kind %d, gap %d m, %d km/h, run-up %d m, %d m above the ground, best %s', settings.jumpCount, settings.jump, j.gap, j.speed, j.run, j.high, tostring(j.best))
+    or jump.problem or jumpSpot() and 'a place is chosen' or 'none'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
@@ -1179,20 +1234,26 @@ function M.onPreRender(dtReal)
   end
 end
 
-local keepBroken = false
+local keepBroken, jumpBroken = false, false
 
 function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
   if not listening then listen(dtReal) end
-  local working, loading = #plantQueue > 0 or bridge.busy or jungle.busy, jungle.loading
+  local working, loading = #plantQueue > 0 or bridge.busy or jump.busy or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
   elseif bridge.busy then
     local err = bridge.update()
     if err then
       lastError = 'bridge: ' .. err
+      log('E', TAG, lastError)
+    end
+  elseif jump.busy and not (jump.waiting and jungle.busy) then
+    local err = jump.update()
+    if err then
+      lastError = 'jump: ' .. err
       log('E', TAG, lastError)
     end
   elseif jungle.busy then
@@ -1207,6 +1268,11 @@ function M.onUpdate(dtReal)
     sendState()
   end
   if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
+  if active.jump and not jumpBroken then jumpBroken = not attempt('jump', jump.watch, dtReal, settings.slow) end
+  if jump.changed then
+    jump.changed = false
+    sendState()
+  end
   if settings.keep and not keepBroken and levelLoaded() then keepBroken = not attempt('placed bridges', placed.update, dtReal) end
   if placed.changed then
     placed.changed = false
@@ -1240,12 +1306,18 @@ function M.onClientStartMission()
   scheduleStart()
 end
 function M.onVehicleSpawned(id) water.onVehicleSpawned(scenetree.findObjectById(id)) end
+function M.onVehicleResetted(id)
+  local car = be:getPlayerVehicle(0)
+  if car and car:getId() == id then jump.onVehicleReset() end
+end
 function M.onClientEndMission()
   revertAll(true)
   terrainQueue, plantQueue, newGrip = {}, {}, false
   survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
   bridge.onLevelEnd()
+  jump.onLevelEnd()
+  jumpBroken = false
   placed.forgetLevel()
 end
 function M.onExtensionUnloaded()

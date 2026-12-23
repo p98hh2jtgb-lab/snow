@@ -1,5 +1,5 @@
 """Runs the mod's Lua against a small fake of the engine: python3 tests/test_mod.py (needs lupa, pillow)."""
-import json, math, re, unittest
+import json, math, random, re, unittest
 from pathlib import Path
 from lupa.luajit21 import LuaRuntime
 from PIL import Image
@@ -51,7 +51,7 @@ function O:getWorldBox() return self.box end
 -- terrain: 1024 m square, the materials lie in 128 m stripes along x
 local function stripe(p) return math.floor((p.x + 512) / 128) end
 function O:getMaterialIdxWs(p) return stripe(p) end
-function O:getHeight(p) return p.x > 384 and (p.x - 384) * 3 or 10 end
+function O:getHeight(p) if cliff then return cliff(p.x, p.y) end return p.x > 384 and (p.x - 384) * 3 or 10 end
 function O:updateMaterial(i, name)
   local mat = self.mats[i + 1]
   assert(mat.f.internalName == name, 'wrong terrain material index')
@@ -103,6 +103,7 @@ function vec3(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
 function MatrixF() return { setFromEuler = function() end, setPosition = function(m, p) m.p = p end } end
 function castRayStatic(from, dir, dist) -- one building at x 0..20, y 0..20
   if dir.z > 0 then return tunnel and 6 or dist end
+  if cliff then return math.min(dist, math.max(0, from.z - math.max(cliff(from.x, from.y), rock and rock(from.x, from.y) or -1e4))) end
   if span then -- a bridge stands on this map
     local top, ground = spanTop(from.x, from.y), O.getHeight(nil, from)
     return math.min(dist, top and top <= from.z and from.z - top or dist, ground <= from.z and from.z - ground or dist)
@@ -162,7 +163,7 @@ function O:createMesh(levels)
   assert(corners > 0 and corners <= 3 * 8192, 'too large, the game hangs')
   self.parts = levels[1]
 end
-function ours(class) local n = 0 for _, o in pairs(objects) do if o.class == class and (o.name or ''):find('^endlessSummer_bridge') then n = n + 1 end end return n end
+function ours(class, kind) local n = 0 for _, o in pairs(objects) do if o.class == class and (o.name or ''):find('^endlessSummer_' .. (kind or 'bridge')) then n = n + 1 end end return n end
 -- Our highest face over a point that is one of these materials and shows from above
 function overlay(x, y, ...)
   local best
@@ -375,8 +376,8 @@ function getMissionFilename() return mission or '' end
 function log(level, tag, msg) events[#events + 1] = level .. ' ' .. msg end
 function ui_message() end
 VariableRegistry = { get = function(name, default) return name == '$fps::waitForGPU' and 61.4 or default end }
-panels = {}
-guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data elseif name == 'EndlessSummerPanel' then panels[#panels + 1] = data.hidden else lastTracks = data end end }
+panels, jumps = {}, {}
+guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data elseif name == 'EndlessSummerJump' then jumps[#jumps + 1] = data elseif name == 'EndlessSummerPanel' then panels[#panels + 1] = data.hidden else lastTracks = data end end }
 function jsonReadFile(p) return files[p] end
 local function deep(t) if type(t) ~= 'table' then return t end local c = {} for k, v in pairs(t) do c[k] = deep(v) end return c end
 function jsonWriteFile(p, t) files[p] = deep(t) end
@@ -609,7 +610,7 @@ class ModTest(unittest.TestCase):
         self.lua = LuaRuntime()
         self.lua.execute(ENGINE)
         g = self.lua.globals()
-        g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith(('/art/endlessSummer/autumn', '/art/endlessSummer/bridge')) else None
+        g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith(('/art/endlessSummer/autumn', '/art/endlessSummer/bridge', '/art/endlessSummer/jump')) else None
         g.hasJungle, g.jungleItems = jungle, JUNGLE_ITEMS
         plain = lambda t: {k: plain(v) for k, v in t.items()} if hasattr(t, 'items') else t
         def encode(t):
@@ -1170,7 +1171,7 @@ class ModTest(unittest.TestCase):
             self.assertEqual((img.size, img.mode), ((512, 512), 'RGBA'))
         self.assertEqual((river.f['emissive'], river.f['rippleSpeed'], river.f['rippleSpeed#1'], river.f['rippleSpeed#2']), ('1', '-0.04', '0.02', '0.008'))
         self.assertIsNone(sea.f['emissive'])  # a field the game does not tell could not be put back
-        self.assertEqual(list(g.toCars.values()), ['extensions.load("endlessSummer_lava")'])
+        self.assertEqual(list(g.toCars.values()), ['extensions.load("endlessSummer_lava") endlessSummer_lava.water = true'])
         self.set('water', 0)
         self.assertEqual(list(g.toCars.values())[1:], ['extensions.unload("endlessSummer_lava")'])
         self.assertEqual((river.strip, river.f['waterFogDensity'], g.lastState.counts.water), ('/levels/Utah/art/water/depthcolor_ramp.png', '2', 0))
@@ -1254,7 +1255,7 @@ class ModTest(unittest.TestCase):
         self.settle()
         self.assertEqual(len(g.told901), 0)
         g.M.onVehicleSpawned(901)
-        self.assertEqual(list(g.told901.values()), ['extensions.load("endlessSummer_lava")'])
+        self.assertEqual(list(g.told901.values()), ['extensions.load("endlessSummer_lava") endlessSummer_lava.water = true'])
         self.assertTrue((MOD / 'lua/vehicle/extensions/endlessSummer/lava.lua').is_file())  # where the game looks for that name
         g.objects[901] = None
         self.set('water', 9)
@@ -1308,6 +1309,24 @@ class ModTest(unittest.TestCase):
         g.fire.updateGFX()
         self.assertFalse(g.burning)
         self.assertEqual(g.warnings, 0)
+
+    def test_car_explodes_in_the_lava_of_the_jump_but_not_in_water(self):
+        g = self.lava_car()
+        g.lava.water = False
+        g.surface = 1
+        g.drive(200)
+        self.assertEqual(g.blasts, 0)
+        g.surface = -9
+        g.lava.burn()
+        g.lava.burn()
+        g.drive(50)
+        self.assertEqual((g.blasts, g.bangs, g.burning, g.warnings), (1, 1, True, 0))
+        g.lava.onReset()
+        g.lava.burn()
+        self.assertEqual(g.blasts, 2)
+        g = self.lava_car(walking=True)
+        g.lava.burn()
+        self.assertEqual(g.blasts, 0)
 
     def test_lava_and_people_on_foot_or_things_without_fuel(self):
         g = self.lava_car(walking=True)
@@ -1945,6 +1964,377 @@ class ModTest(unittest.TestCase):
     def check(self, name, size):
         with Image.open(MOD / 'art/endlessSummer/terrain' / name) as img:
             self.assertEqual((img.size, img.mode), ((int(size),) * 2, 'RGB'), name)
+
+    # the big jump ------------------------------------------------------------------------------
+
+    CLIFF = """function(x, y)
+      local e = 100 + 6 * math.sin(y * 0.07) + 2 * math.sin(y * 0.31)
+      if x < e then return 60 + 1.6 * math.sin(x * 0.05) + 0.35 * math.sin(x * 0.6 + y * 0.4) end
+      local d = x - e
+      if d < 12 then return 60 - 45 * (d / 12) ^ 0.7 end
+      return 15 - math.min(10, (d - 12) * 0.05) + 1.2 * math.sin(x * 0.04) * math.cos(y * 0.05)
+    end"""
+    FLAT = 'function(x, y) return 20 + 0.3 * math.sin(x * 0.03) end'
+
+    def cliff(self, ground=CLIFF, at=(97, 0), turn=-math.pi / 2, build=True, water=None, **settings):
+        """The car stands at `at` and looks along x. build: the button is pressed"""
+        g = self.start(water=water)
+        self.lua.execute(f"""cliff = {ground}
+          newCar({at[0]}, {at[1]}) car.z = cliff(car.x, car.y) car.turn = {turn}
+          car.speed = vec3(0, 0, 0) car.told = {{}}
+          function car:getVelocity() return self.speed end
+          function car:queueLuaCommand(text) if text:find('lava') then self.told[#self.told + 1] = text end end
+          quatFromDir = function(d) return d end
+          spawn = {{ safeTeleport = function(c, p, way) teleported = {{ p.x, p.y, p.z, way.x, way.y }} c.x, c.y, c.z = p.x, p.y, p.z end }}
+          pace, wished = 1, {{}}
+          simTimeAuthority = {{ get = function() return paused and 0 or pace end, getPause = function() return paused or false end,
+            set = function(v) pace = v wished[#wished + 1] = v end, setInstant = function(v) pace = v wished[#wished + 1] = v end }}
+          function broken() -- a corner that is no number would take the whole mesh with it
+            for _, o in pairs(objects) do for _, p in ipairs(o.parts or {{}}) do
+              for _, list in ipairs({{ p.verts, p.normals, p.uvs }}) do for _, c in ipairs(list) do for _, v in pairs(c) do
+                if v ~= v or math.abs(v) > 1e5 then return p.material end
+              end end end
+            end end
+          end""")
+        for key, value in {'jungle': 0, 'grass': 0, **settings}.items():
+            self.set(key, value)
+        self.set('enabled', True)
+        self.settle()
+        if build:
+            g.M.jumpHere()
+            self.settle()
+            self.assertIsNone(g.broken())
+        return g
+
+    def flight(self, g, speed):
+        """The middle of a car that leaves the ramp: (metres from its end, height) until it meets the landing or falls"""
+        info, end = g.M_jump(), []
+        t, top, tan = 0, info.top, 0.24
+        cos = 1 / math.sqrt(1 + tan * tan)
+        while t < 12:
+            t += 0.01
+            x, z = speed * cos * t, top + 0.6 + speed * cos * tan * t - 9.81 * t * t / 2
+            end.append((x, z))
+            road = g.overlay(info.lip + x, 0, 'race_road')
+            if x > info.gap and road and z < road + 0.6:
+                return end
+        return None
+
+    # what the module knows about the jump, for a jump along x
+    def know(self, g):
+        self.lua.execute("""function M_jump()
+          local parts, lip, land, top = {}, -1e9, 1e9, nil
+          local info = lastState.jumpInfo
+          for x = -300, 700, 0.25 do
+            local z = overlay(x, 0, 'race_road')
+            parts[#parts + 1] = z and { x, z } or nil
+          end
+          for i = 2, #parts do
+            if parts[i][1] - parts[i - 1][1] > 5 then lip, top, land = parts[i - 1][1], parts[i - 1][2], parts[i][1] end
+          end
+          return { lip = lip, top = top, gap = land - lip, first = parts[1][1], last = parts[#parts][1], info = info }
+        end""")
+        return g.M_jump()
+
+    def test_a_jump_is_built_at_the_cliff(self):
+        g = self.cliff(jump=1, jumpCount=6)
+        info = self.state().jumpInfo
+        self.assertEqual((self.state().jump, self.state().jumpProblem, info.cliff), (1, None, True))
+        now = self.know(g)
+        self.assertAlmostEqual(now.gap, info.gap, delta=1)
+        self.assertLess(abs(now.lip - 98), 6)              # the ramp ends at the edge
+        self.assertGreater(info.run, 200)
+        self.assertGreater(now.top, 63)
+        # the road is above the ground everywhere, also at its sides, and has no step a car would feel
+        before = None
+        x = now.first + 6
+        while x < now.last - 6:
+            road = g.overlay(x, 0, 'race_road')
+            if road:
+                for y in (-4.9, -2, 0, 2, 4.9):
+                    self.assertGreater(road, self.lua.eval(f'cliff({x}, {y})') - 0.05, x)
+                if before:
+                    self.assertLess(abs(road - before), 0.2, x)
+            before = road
+            x += 0.5
+        # at the speed on the sign the car clears the trains and comes down on the landing, not too hard
+        roof = max(g.overlay(now.lip + x / 2, 0, 'iron', 'rubber') or 0 for x in range(10, int(info.gap * 2) - 10))
+        self.assertLess(roof, now.top - 2)
+        for faster in (1, 1.15, 1.4):
+            way = self.flight(g, info.speed / 3.6 / 1.07 * faster)
+            self.assertIsNotNone(way, faster)
+            for x, z in way:
+                if x < info.gap - 5:
+                    self.assertGreater(z, roof + 1.5)
+        self.assertLess(way[-1][0], 150)
+        x, z = way[-1]
+        self.assertGreater(x, info.gap + 3)
+        # the car was in the ramp, so it stands on the start line now, with its nose to the jump
+        x, y, z, tx, ty = g.teleported.values()
+        self.assertAlmostEqual(x, now.first + 13, delta=3)
+        self.assertAlmostEqual(tx, 1, places=3)
+        self.assertAlmostEqual(z, g.overlay(x, y, 'race_road') + 0.4, delta=0.05)
+        # it goes without a trace
+        self.assertGreater(g.ours('ProceduralMesh', 'jump'), 5)
+        self.set('jump', 0)
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        self.set('jump', 2)  # the place is kept
+        self.settle()
+        self.assertGreater(g.ours('ProceduralMesh', 'jump'), 5)
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+
+    def test_every_number_and_kind_fits(self):
+        g = self.cliff(jump=1, jumpCount=2, ring=True)
+        gap = 0
+        for kind in (1, 2):
+            for count in (1, 5, 12):
+                self.set('jump', kind)
+                self.set('jumpCount', count)
+                self.settle()
+                self.assertIsNone(g.broken())
+                now = self.know(g)
+                info = now.info
+                self.assertAlmostEqual(info.gap, 11 + count * (5.2 if kind == 1 else 4.7), delta=0.6)
+                self.assertIsNotNone(self.flight(g, info.speed / 3.6 / 1.07), (kind, count))
+                self.assertLess(info.speed, 170)
+        self.set('jumpCount', 99)
+        self.assertEqual(self.state().jumpCount, 12)
+
+    def test_a_jump_on_flat_ground(self):
+        g = self.cliff(self.FLAT, jump=2, jumpCount=5)
+        now = self.know(g)
+        self.assertFalse(now.info.cliff)
+        self.assertGreater(now.lip, 97)  # the ramp is ahead of the car
+        self.assertIsNotNone(self.flight(g, now.info.speed / 3.6 / 1.07))
+        self.assertAlmostEqual(g.overlay(now.last, 0, 'race_road'), self.lua.eval(f'cliff({now.last}, 0)'), delta=0.3)  # one can drive on
+        # the way down leads through the lava, the road is safe
+        self.fly(g, now.info.speed / 3.6, 25)
+        self.assertGreater(g.car.x, now.lip + now.info.gap + 60)
+        self.assertEqual(len(g.car.told), 0)
+        self.lua.execute(f'car.y = 12 car.x = {now.lip + now.info.gap + 30}')
+        g.frames(2)
+        self.assertEqual(len(g.car.told), 1)
+
+    def test_no_jump_where_there_is_no_room(self):
+        # a hill ahead
+        g = self.cliff('function(x, y) return 20 + math.max(0, x - 120) * 0.8 end')
+        self.assertIn('too high', self.state().jumpProblem)
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        self.assertFalse(self.state().jumpBusy)
+        # a wall behind the car
+        g = self.cliff('function(x, y) return x < 80 and 60 or x < 100 and 20 or 0 end')
+        self.assertIn('run-up', self.state().jumpProblem)
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        # no car
+        g = self.cliff(build=False)
+        self.lua.execute('car = nil M.jumpHere()')
+        self.assertIn('Stop the car', self.state().jumpProblem)
+
+    def test_a_short_run_up_reaches_over_the_edge(self):
+        g = self.cliff('function(x, y) return x < 40 and 90 or x < 100 and 60 or 10 end', at=(96, 0))
+        now = self.know(g)
+        self.assertGreater(now.lip, 110)
+        self.assertLess(now.info.run, 110)
+        self.assertIsNotNone(self.flight(g, now.info.speed / 3.6 / 1.07))
+
+    def test_the_jump_is_found_again_on_its_map_only(self):
+        g = self.cliff()
+        self.assertGreater(g.ours('ProceduralMesh', 'jump'), 0)
+        self.lua.execute('M.onClientEndMission()')
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        self.lua.execute("mission = '/levels/other/main.level.json' teleported = nil M.onClientStartMission()")
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        self.assertFalse(self.state().jumpPlace)
+        self.lua.execute("M.onClientEndMission() mission = '/levels/johnson_valley/main.level.json' car.x, car.y = 0, 300 M.onClientStartMission()")
+        self.settle()
+        self.assertGreater(g.ours('ProceduralMesh', 'jump'), 0)
+        self.assertIsNone(g.teleported)  # the car is somewhere else, so it stays there
+
+    def test_pressed_twice(self):
+        g = self.cliff()
+        made = [o.id for o in g.objects.values() if getattr(o, 'parts', None)]
+        g.M.jumpHere()  # the car is on the start line now
+        self.settle()
+        self.assertIn('already', self.state().jumpProblem)
+        self.assertEqual([o.id for o in g.objects.values() if getattr(o, 'parts', None)], made)
+
+    def test_nothing_of_the_forest_stands_in_the_way(self):
+        for swap in (True, False):
+            g = self.cliff(build=False, jungle=0)
+            self.lua.execute("""local f = byName.theForest
+              pine, stone = levelFile[1][1], levelFile[3][1]
+              local n = 0
+              for x = -160, 380, 9 do for y = -45, 45, 9 do
+                n = n + 1
+                f:createNewItem(n % 7 == 0 and stone or pine, { p = vec3(x, y, 0) }, 1)
+              end end
+              function count(all)
+                local n = 0
+                for _, o in pairs(objects) do if o.class == 'Forest' then for _, i in pairs(o.items) do
+                  local p = i:getPosition()
+                  if all or math.abs(p.y) < 7 and p.x > -150 and p.x < 250 or math.abs(p.y) < 38 and p.x > 100 and p.x < 135 then n = n + 1 end
+                end end end
+                return n
+              end""")
+            total, there = g.count(True), g.count()
+            self.assertGreater(there, 50)
+            g.M.jumpHere()
+            self.settle()
+            self.assertEqual(g.count(), 0)
+            self.assertGreater(g.count(True), total * 0.4)  # only what is in the way
+            self.set('swapTrees', swap)
+            self.set('jungle', 1)  # the palms leave the place free too
+            self.settle()
+            self.assertEqual(g.count(), 0)
+            self.set('jumpCount', 2)
+            self.settle()
+            self.set('jump', 0)
+            self.settle()
+            self.set('jungle', 0)
+            self.settle()
+            self.assertEqual((g.count(True), g.count()), (total, there))
+            self.set('jump', 1)
+            self.settle()
+            self.assertEqual(g.count(), 0)
+            self.lua.execute('M.onEditorBeforeSaveLevel()')  # the map is saved with all its trees
+            self.assertEqual((g.count(True), g.count()), (total, there))
+            self.assertEqual(g.errors(), '')
+
+    def fly(self, g, speed, until=8, side=0, step=0.02):
+        """Drives from the start line and jumps, as the game would. Leaves the car where it ends"""
+        now = self.know(g)
+        car, x, vx, vz, z, flying = g.car, now.first + 20, speed, 0, 0, False
+        t = 0
+        while not flying or t < until:
+            dt = step * g.pace
+            x += vx * dt
+            if x < now.lip:
+                z = (g.overlay(x, side, 'race_road') or 0) + 0.55
+            else:
+                if not flying:
+                    flying, t = True, 0
+                    vx, vz = speed * 0.972, speed * 0.233
+                vz -= 9.81 * dt
+                z += vz * dt
+                floor = g.overlay(x, side, 'race_road', 'iron', 'rubber') or self.lua.eval(f'cliff({x}, {side})')
+                if z < floor + 0.55 and x > now.lip + 1:
+                    z, vz, vx = floor + 0.55, 0, vx * 0.99
+            t += step
+            car.x, car.y, car.z = x, side, z
+            car.speed = g.vec3(vx, 0, vz)
+            g.M.onUpdate(step)
+        return x - now.lip
+
+    def test_slow_motion_and_the_metres(self):
+        g = self.cliff(jumpCount=4, slow=2)
+        speed = self.state().jumpInfo.speed / 3.6
+        self.fly(g, speed, 12)
+        self.assertEqual(list(g.wished.values()), [0.25, 1])  # slow in the air, then as before
+        flying, landed = [dict(j.items()) for j in g.jumps.values()]
+        self.assertTrue(flying['flying'])
+        self.assertTrue(landed['landed'] and landed['record'])
+        self.assertAlmostEqual(landed['speed'], speed * 3.6, delta=3)
+        first = landed['metres']
+        self.assertGreater(first, self.state().jumpInfo.gap)
+        self.assertEqual(self.state().jumpInfo.best, first)
+        # again and faster, without slow motion
+        self.set('slow', 0)
+        self.lua.execute('wished, jumps = {}, {} M.jumpStart()')
+        self.fly(g, speed * 1.2, 5)
+        self.assertEqual(len(g.wished), 0)
+        self.assertTrue(g.jumps[2].record and g.jumps[2].metres > first + 5)
+        self.assertEqual(self.state().jumpInfo.best, g.jumps[2].metres)
+        # too slow: it falls onto the trains
+        self.set('slow', 1)
+        self.lua.execute('wished, jumps = {}, {} M.jumpStart()')
+        self.fly(g, speed * 0.55, 10)
+        self.assertEqual(list(g.wished.values()), [0.5, 1])
+        self.assertFalse(g.jumps[2].landed)
+        self.assertLess(g.jumps[2].metres, self.state().jumpInfo.gap)
+
+    def test_slow_motion_ends_with_a_reset(self):
+        g = self.cliff(jumpCount=4, slow=3)
+        for end in ('M.onVehicleResetted(car:getId())', "M.set('jump', 0)", 'M.onClientEndMission()', 'pace = 0.7'):
+            self.lua.execute("pace, wished = 1, {} M.jumpStart()")
+            self.fly(g, 35, 0.6)
+            self.assertEqual(g.pace, 0.125, end)
+            self.lua.execute(end)
+            g.frames(5)
+            self.assertEqual(g.pace, 0.7 if end == 'pace = 0.7' else 1, end)  # the player's own choice stays
+            if 'jump' in end:
+                self.set('jump', 1)
+                self.settle()
+            if 'Mission' in end:
+                self.lua.execute('M.onClientStartMission()')
+                self.settle()
+
+    def test_a_pause_and_a_replay_are_left_alone(self):
+        g = self.cliff(jumpCount=4, slow=2)
+        self.fly(g, 35, 0.6)
+        self.assertEqual(g.pace, 0.25)
+        self.lua.execute('paused = true')
+        g.frames(100)
+        self.assertEqual(g.pace, 0.25)
+        self.lua.execute('paused = false car.x = car.x + 40 car.z = car.z - 30')
+        g.frames(30)
+        self.assertEqual(g.pace, 1)
+        self.lua.execute("M.jumpStart() wished, jumps, core_replay = {}, {}, { state = { state = 'playback' } }")
+        self.fly(g, 35, 3)
+        self.assertEqual((len(g.wished), len(g.jumps)), (0, 0))
+
+    def test_a_car_burns_in_the_lava_of_the_jump(self):
+        g = self.cliff(water=12)
+        now = self.know(g)
+        lava = self.lua.eval("""(function() local n = 0 for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do
+          if p.material == 'endlessSummer_jump_lava' then for _, v in ipairs(p.verts) do n = math.max(n, v.z + o.at.z) end end end end return n end)()""")
+        self.assertGreater(lava, 12)
+        self.lua.execute(f'car.x, car.y, car.z = {now.lip + 20}, 30, 16.2')
+        g.frames(3)
+        self.assertEqual(len(g.car.told), 1)  # once is enough
+        self.assertIn('endlessSummer_lava.burn()', g.car.told[1])
+        self.assertIn('endlessSummer_lava.water = false', g.car.told[1])
+        self.lua.execute('M.onVehicleResetted(car:getId())')
+        g.frames(1)
+        self.assertEqual(len(g.car.told), 2)
+        self.lua.execute('car.z = 40')
+        g.frames(1)
+        self.lua.execute('car.x = -50 car.z = 60')
+        g.frames(2)
+        self.assertEqual(len(g.car.told), 2)
+
+    def test_jumps_on_all_kinds_of_ground(self):
+        rng = random.Random(4)
+        built = 0
+        for _ in range(12):
+            a, b, c, d = (rng.uniform(0, 1) for _ in range(4))
+            drop, wide, turn = rng.choice((0, 6, 25, 90)), rng.uniform(1, 25), rng.uniform(-3, 3)
+            ground = f"""function(x, y)
+              local s = x * math.cos({turn}) + y * math.sin({turn})
+              local h = 150 + {a * 6} * math.sin(s * {0.01 + b * 0.04}) + {c} * math.sin(x * 0.4 + y * 0.3) + s * {(d - 0.5) * 0.1}
+              return s < 5 and h or h - {drop} * math.min(1, (s - 5) / {wide})
+            end"""
+            g = self.cliff(ground, at=(0, 0), turn=turn - math.pi / 2, jump=rng.randint(1, 2), jumpCount=rng.randint(1, 12), ring=rng.random() < 0.5)
+            self.assertEqual(g.errors(), '')
+            state = self.state()
+            self.assertTrue(state.jumpInfo or state.jumpProblem)
+            built += state.jumpInfo is not None
+        self.assertGreater(built, 8)
+
+    def test_the_jump_can_fail_without_harm(self):
+        g = self.cliff(build=False)
+        self.lua.execute('local real = castRayStatic castRayStatic = function(...) if broke then error("no ray") end return real(...) end broke = true M.jumpHere()')
+        self.settle()
+        self.assertIn('no ray', g.errors())
+        self.assertIn('could not be built', self.state().jumpProblem)
+        self.assertEqual(g.ours('ProceduralMesh', 'jump'), 0)
+        self.lua.execute('broke = false events = {}')
+        g.M.jumpHere()
+        self.settle()
+        self.assertGreater(g.ours('ProceduralMesh', 'jump'), 0)
 
     def test_json_files(self):
         self.start()

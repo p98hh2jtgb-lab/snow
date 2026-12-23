@@ -2,8 +2,9 @@
 --
 -- To the game lava is still water, and water puts a fire out at once. So while a car burns, the game's fire
 -- gets an `obj` that is never in water. A reset puts everything back.
+-- The lava round the trains of the big jump is no water: there the mod tells the car with burn().
 
-local M = {}
+local M = { water = true } -- false: water is only water, this is here for burn()
 
 local CHECKS = 16                 -- parts looked at per frame, in turn: a car has 300 to 2000
 local GRACE = 1                   -- seconds after a spawn or reset
@@ -59,13 +60,18 @@ local function explode(node)
 end
 
 function M.updateGFX(dt)
-  if burnt then return end
+  if burnt or not M.water then return end
   wait = wait - dt
   if wait > 0 then return end
   for _ = 1, math.min(CHECKS, #nodes) do
     at = at % #nodes + 1
     if obj:inWater(nodes[at]) then return explode(nodes[at]) end
   end
+end
+
+-- The car lies in lava that is no water
+function M.burn()
+  if not burnt and nodes[1] then explode(nodes[1]) end
 end
 
 function M.onReset()

@@ -36,6 +36,7 @@ local LAVA = {
 }
 
 local CARS = 'endlessSummer_lava'
+local WATCH = 'extensions.load("' .. CARS .. '") ' .. CARS .. '.water = true' -- the jump may have loaded it for its own lava
 local hot = false -- the cars are on the watch
 
 local saved = {} -- { id, field, value, index }
@@ -74,13 +75,13 @@ function M.apply(number)
   end
   if look.lava and M.count > 0 then
     hot = true
-    be:queueAllObjectLua('extensions.load("' .. CARS .. '")')
+    be:queueAllObjectLua(WATCH)
   end
 end
 
 -- A car that comes later
 function M.onVehicleSpawned(veh)
-  if hot and veh then veh:queueLuaCommand('extensions.load("' .. CARS .. '")') end
+  if hot and veh then veh:queueLuaCommand(WATCH) end
 end
 
 function M.revert()

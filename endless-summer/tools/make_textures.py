@@ -6,13 +6,13 @@ and macro/detail are grey. The engine wants one exact pixel size per map, hence 
 from pathlib import Path
 import math, random
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy.ndimage import gaussian_filter
 from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water', 'autumn', 'bridge'))
+TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE, JUMP = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water', 'autumn', 'bridge', 'jump'))
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -813,6 +813,321 @@ def garden_bridge():
     bridge_picture(normals(gaussian_filter(5 * slab + 0.9 * rough, 1, mode='wrap')), 'slab_nm', 'normal', step=8)
 
 
+# The jump: one picture with the sides of trains and lorries, one with signs, and lava --------------
+
+CELL_W, CELL_H = 1024, 256  # pixels of one side in the picture, drawn twice as big
+
+
+class Side:
+    """The side of a wagon, `long` x `high` metres. Drawn in metres from the lower left corner: the colours, and how far things stick out"""
+    def __init__(self, long, high, colour):
+        self.kx, self.ky, self.high = 2 * CELL_W / long, 2 * CELL_H / high, high
+        self.long = long
+        self.img = Image.new('RGB', (2 * CELL_W, 2 * CELL_H), colour)
+        self.rise = Image.new('L', (2 * CELL_W, 2 * CELL_H), 100)
+        self.d, self.h = ImageDraw.Draw(self.img), ImageDraw.Draw(self.rise)
+
+    def at(self, x, y):
+        return x * self.kx, (self.high - y) * self.ky
+
+    def box(self, x0, y0, x1, y1, colour=None, rise=None, round_=0):
+        a, b = self.at(x0, y1), self.at(x1, y0)
+        for draw, fill in ((self.d, colour), (self.h, rise)):
+            if fill is not None:
+                draw.rounded_rectangle((*a, *b), round_ * self.kx, fill=fill)
+
+    def window(self, x0, y0, x1, y1, frame=(26, 28, 30)):
+        self.box(x0 - 0.05, y0 - 0.05, x1 + 0.05, y1 + 0.05, frame, 112, 0.08)
+        self.box(x0, y0, x1, y1, (44, 58, 70), 88, 0.05)
+        a, b = self.at(x0 + (x1 - x0) * 0.1, y1 - 0.06), self.at(x0 + (x1 - x0) * 0.42, y0 + 0.06)
+        self.d.polygon([(a[0], b[1]), (a[0] + (b[0] - a[0]) * 0.5, a[1]), (b[0], a[1]), (a[0] + (b[0] - a[0]) * 0.55, b[1])], fill=(84, 104, 118))
+
+    def ribs(self, x0, y0, x1, y1, pitch, share=0.5, low=70, high=130, tint=0.9):
+        """Pressed steel: upright ribs"""
+        x = x0
+        while x < x1 - 0.01:
+            e = min(x1, x + pitch * share)
+            self.box(x, y0, e, y1, None, high)
+            self.box(e, y0, min(x1, x + pitch), y1, None, low)
+            a, b = self.at(e, y1), self.at(min(x1, x + pitch), y0)
+            if b[0] - a[0] >= 1:
+                patch = self.img.crop((int(a[0]), int(a[1]), int(b[0]) + 1, int(b[1]) + 1)).point(lambda c: int(c * tint))
+                self.img.paste(patch, (int(a[0]), int(a[1])))
+            x += pitch
+
+    def louvres(self, x0, y0, x1, y1, colour=(34, 36, 38)):
+        self.box(x0, y0, x1, y1, colour, 80)
+        y = y0 + 0.04
+        while y < y1 - 0.05:
+            self.box(x0 + 0.05, y, x1 - 0.05, y + 0.045, tuple(int(c * 1.7) for c in colour), 118)
+            y += 0.1
+
+    def text(self, x, y, size, text, colour, stretch=1.0):
+        """`size` metres high, its lower left corner at (x, y)"""
+        words(self.img, text, *self.at(x, y + size), size * self.ky, colour, self.kx / self.ky * stretch)
+
+    def door(self, x0, y0, x1, y1, colour):
+        self.box(x0, y0, x1, y1, tuple(int(c * 0.55) for c in colour), 84)
+        self.box(x0 + 0.04, y0 + 0.04, x1 - 0.04, y1 - 0.04, colour, 108)
+
+    def rivets(self, x0, x1, y, pitch=0.25):
+        x = x0
+        while x < x1:
+            self.box(x - 0.018, y - 0.018, x + 0.018, y + 0.018, None, 150)
+            x += pitch
+
+    def dirt(self, amount=1.0):
+        """Rust and dust from below, streaks from above"""
+        a = np.asarray(self.img, float)
+        h, w = a.shape[:2]
+        rough = gaussian_filter(rng.standard_normal((h, w)), (9, 5))
+        rough /= rough.std()
+        streak = gaussian_filter(rng.standard_normal((h, w)), (90, 2.2))
+        streak /= streak.std()
+        y = np.linspace(0, 1, h)[:, None]
+        grime = np.clip(0.55 * np.clip((y - 0.62) / 0.38, 0, 1) ** 1.6 + 0.07 * rough + 0.08 * np.clip(streak, 0, 3) * (1 - 0.5 * y), 0, 0.75) * amount
+        a = a * (1 - grime[..., None]) + np.array((92, 72, 54), float) * grime[..., None]
+        a *= (1 + 0.012 * rng.standard_normal((h, w)))[..., None]
+        self.img = Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8))
+        return self
+
+
+def words(img, text, x, y, high, colour, stretch=1.0, bold=0.035):
+    """Letters `high` pixels tall, their upper left corner at (x, y)"""
+    font = ImageFont.load_default(200)
+    x0, y0, x1, y1 = font.getbbox(text, stroke_width=int(200 * bold))
+    mask = Image.new('L', (int(x1 - x0), int(y1 - y0)))
+    ImageDraw.Draw(mask).text((-x0, -y0), text, 255, font, stroke_width=int(200 * bold))
+    wide = max(1, int((x1 - x0) * high / (y1 - y0) * stretch))
+    mask = mask.resize((wide, max(1, int(high))), Image.LANCZOS)
+    img.paste(Image.new('RGB', mask.size, colour), (int(x), int(y)), mask)
+    return wide
+
+
+def loco(colour, stripe, number):
+    s = Side(15, 3.3, colour)
+    s.box(0, 0, 15, 0.42, (30, 32, 34), 112)
+    s.box(0, 0.42, 15, 0.5, stripe, 104)
+    s.box(0, 1.05, 15, 1.5, stripe, 100)
+    s.box(0, 3.12, 15, 3.3, (52, 54, 56), 120)
+    for x in (4.1, 5.9, 7.7, 9.5):
+        s.louvres(x, 1.72, x + 1.35, 2.82)
+    for x in (0.75, 13.25):
+        s.window(x, 1.85, x + 1.0, 2.75)
+    for x in (2.15, 12.05):
+        s.door(x, 0.5, x + 0.8, 2.85, colour)
+        s.box(x, 1.05, x + 0.8, 1.5, stripe, 108)
+        s.window(x + 0.17, 1.95, x + 0.63, 2.65)
+        s.box(x - 0.12, 0.7, x - 0.07, 2.4, (210, 206, 196), 170)
+        s.box(x + 0.87, 0.7, x + 0.92, 2.4, (210, 206, 196), 170)
+    for x in (3.5, 7.45, 11.4):
+        s.rivets(x, x + 0.01, 1.0)
+        s.box(x, 0.5, x + 0.03, 3.12, tuple(int(c * 0.6) for c in colour), 78)
+    s.text(6.2, 1.09, 0.36, number, colour)
+    s.rivets(0.2, 14.9, 3.05)
+    return s.dirt(0.8)
+
+
+def ends():
+    """Four faces of 2.9 x 3.3 m: the front of each engine, and the end of a wagon"""
+    s = Side(12, 3.3, (60, 60, 62))
+    for k, (colour, stripe) in enumerate((((176, 30, 26), (232, 226, 210)), ((28, 66, 128), (240, 196, 52)), ((40, 92, 60), (232, 226, 210)))):
+        x = 3 * k
+        s.box(x, 0, x + 3, 3.3, colour, 100)
+        s.box(x, 0, x + 3, 0.42, (30, 32, 34), 112)
+        s.box(x, 1.05, x + 3, 1.5, stripe, 100)
+        s.box(x + 0.1, 0.42, x + 2.9, 0.95, (236, 190, 40), 104)      # a warning in yellow and black
+        for i in range(8):
+            a, b = s.at(x + 0.1 + i * 0.36, 0.95), s.at(x + 0.28 + i * 0.36, 0.42)
+            s.d.polygon([(a[0] + 30, a[1]), (b[0] + 30, a[1]), (b[0], b[1]), (a[0], b[1])], fill=(24, 24, 26))
+        s.box(x + 2.9, 0, x + 3, 3.3, colour)
+        s.window(x + 0.3, 1.85, x + 1.4, 2.8)
+        s.window(x + 1.6, 1.85, x + 2.7, 2.8)
+        for lamp in (0.5, 2.5):
+            c = s.at(x + lamp, 1.27)
+            for r, tone in ((0.2, (40, 42, 44)), (0.15, (255, 246, 214))):
+                s.d.ellipse((c[0] - r * s.kx, c[1] - r * s.ky, c[0] + r * s.kx, c[1] + r * s.ky), fill=tone)
+    s.box(9, 0, 12, 3.3, (74, 58, 50), 100)
+    s.ribs(9.1, 0.3, 11.9, 3.1, 0.4, 0.5)
+    s.box(9.0, 0, 12, 0.25, (34, 34, 36), 120)
+    s.box(9.0, 3.1, 12, 3.3, (50, 42, 38), 120)
+    return s.dirt(0.7)
+
+
+def box_car(colour, text, pale):
+    s = Side(12.5, 2.9, colour)
+    s.ribs(0.1, 0.18, 12.4, 2.72, 0.42, 0.22, 92, 150, 1.0)
+    s.box(4.6, 0.18, 7.9, 2.72, tuple(int(c * 0.88) for c in colour), 118)
+    s.ribs(4.7, 0.25, 7.8, 2.62, 0.62, 0.86, 90, 128, 0.72)
+    s.box(4.4, 2.66, 10.6, 2.76, (46, 46, 48), 170)                   # the rail of the door
+    s.box(4.4, 0.12, 10.6, 0.2, (46, 46, 48), 170)
+    s.box(7.55, 1.0, 7.65, 1.7, (206, 200, 186), 175)
+    s.box(0, 0, 12.5, 0.12, (40, 36, 34), 126)
+    s.box(0, 2.78, 12.5, 2.9, tuple(int(c * 0.7) for c in colour), 130)
+    s.text(0.9, 1.3, 0.62, text, pale, 0.9)
+    s.text(9.0, 0.5, 0.24, 'ES 48 217', pale)
+    s.text(9.0, 1.6, 0.2, 'MAX 62 t', pale)
+    return s.dirt()
+
+
+def container(colour, text, pale):
+    s = Side(12.2, 2.6, colour)
+    s.ribs(0.14, 0.16, 12.06, 2.46, 0.275, 0.5, 66, 134, 0.86)
+    s.box(0, 0, 12.2, 0.16, tuple(int(c * 0.8) for c in colour), 150)
+    s.box(0, 2.46, 12.2, 2.6, tuple(int(c * 0.85) for c in colour), 150)
+    for x in (0, 12.06):
+        s.box(x, 0, x + 0.14, 2.6, tuple(int(c * 0.8) for c in colour), 150)
+        for y in (0, 2.46):
+            s.box(x, y, x + 0.14, y + 0.14, (54, 54, 56), 165)
+    s.text(2.4, 0.78, 1.02, text, pale, 0.95)
+    s.text(10.0, 2.05, 0.2, 'ESMU 607', pale)
+    return s.dirt(0.85)
+
+
+def tank(colour, band, text):
+    s = Side(11.6, 4.0, colour)                                       # from the bottom over the side to the top
+    for x in (0.1, 2.9, 5.7, 8.5, 11.3):
+        s.box(x, 0, x + 0.16, 4, tuple(int(c * 0.82) for c in colour), 128)
+    s.box(0, 1.5, 11.6, 2.0, band, 101)
+    s.text(3.3, 2.16, 0.62, text, band, 1.0)
+    for x, tone in ((9.0, (230, 120, 20)), (9.7, (240, 240, 236))):   # signs for dangerous goods
+        s.box(x, 0.95, x + 0.55, 1.4, (20, 20, 20), 108)
+        s.box(x + 0.04, 0.98, x + 0.51, 1.37, tone, 108)
+    s.rivets(0.2, 11.5, 0.5)
+    s.rivets(0.2, 11.5, 3.6)
+    return s.dirt(0.9)
+
+
+def hopper(colour):
+    s = Side(12.5, 2.3, colour)
+    s.ribs(0.05, 0.1, 12.45, 2.1, 1.03, 0.14, 92, 165, 1.0)
+    s.box(0, 2.1, 12.5, 2.3, tuple(int(c * 0.8) for c in colour), 160)
+    s.box(0, 0, 12.5, 0.1, (40, 38, 36), 150)
+    s.text(4.3, 0.8, 0.7, 'COAL', (214, 206, 190), 0.95)
+    return s.dirt(1.3)
+
+
+def coach(colour, lower):
+    s = Side(14, 2.9, colour)
+    s.box(0, 0, 14, 1.0, lower, 100)
+    s.box(0, 1.0, 14, 1.08, (226, 184, 74), 108)
+    s.box(0, 2.62, 14, 2.9, tuple(int(c * 0.8) for c in colour), 112)
+    for i in range(7):
+        s.window(2.05 + i * 1.45, 1.25, 3.2 + i * 1.45, 2.25)
+    for x in (0.45, 12.6):
+        s.door(x, 0.06, x + 0.95, 2.5, lower)
+        s.window(x + 0.22, 1.3, x + 0.73, 2.25)
+        s.box(x - 0.1, 0.5, x - 0.05, 1.8, (226, 184, 74), 170)
+    s.text(5.6, 0.36, 0.34, 'SUMMER EXPRESS', (232, 210, 150), 0.95)
+    s.rivets(0.2, 13.9, 2.7)
+    return s.dirt(0.5)
+
+
+def lorry():
+    """2.4 m of the side of the cab, its front, the doors of the trailer, and the front of the trailer"""
+    s = Side(12, 3.0, (206, 208, 208))
+    paint_ = (222, 222, 218)
+    s.box(0, 0, 3, 3, paint_, 100)                                    # the side: the front is on the right
+    s.box(0, 0, 3, 0.5, (40, 42, 44), 112)
+    s.door(1.35, 0.5, 2.75, 2.45, paint_)
+    s.window(1.55, 1.45, 2.65, 2.3)
+    s.window(0.35, 1.6, 1.0, 2.2)
+    s.box(1.45, 1.1, 1.7, 1.16, (50, 50, 52), 150)
+    s.box(0, 0.86, 3, 1.02, (196, 34, 28), 101)
+    s.box(3, 0, 6, 3, paint_, 100)                                    # the front
+    s.box(3, 0, 6, 0.45, (40, 42, 44), 120)
+    s.window(3.25, 1.6, 5.75, 2.5)
+    s.louvres(3.7, 0.62, 5.3, 1.4)
+    s.box(3, 0.86, 3.65, 1.02, (196, 34, 28), 101)
+    s.box(5.35, 0.86, 6, 1.02, (196, 34, 28), 101)
+    for x in (3.15, 5.35):
+        s.box(x, 0.52, x + 0.5, 0.78, (255, 246, 214), 118, 0.05)
+    s.box(6, 0, 9, 3, (188, 190, 190), 100)                           # the doors at the back
+    for x in (6.08, 7.55):
+        s.door(x, 0.15, x + 1.37, 2.85, (196, 198, 198))
+    for x in (6.5, 7.2, 7.8, 8.5):
+        s.box(x, 0.1, x + 0.05, 2.9, (110, 112, 114), 170)
+    for x in (6.1, 8.6):
+        s.box(x, 0.02, x + 0.3, 0.14, (206, 26, 20), 120)
+    s.box(9, 0, 12, 3, (170, 172, 174), 100)
+    s.ribs(9.1, 0.1, 11.9, 2.9, 0.35, 0.5)
+    return s.dirt(0.5)
+
+
+def jump_picture(cells, name, columns, step, relief=6.0):
+    """Every cell twice, the second time upside down in the other half: so it stands the right way up, whichever way the engine counts v."""
+    rows = math.ceil(len(cells) / columns)
+    colour = np.zeros((rows * CELL_H, columns * CELL_W, 3))
+    rise = np.full((rows * CELL_H, columns * CELL_W), 100.0)
+    for i, s in enumerate(cells):
+        y, x = i // columns * CELL_H, i % columns * CELL_W
+        colour[y:y + CELL_H, x:x + CELL_W] = np.asarray(s.img.resize((CELL_W, CELL_H), Image.LANCZOS), float)
+        rise[y:y + CELL_H, x:x + CELL_W] = np.asarray(s.rise.resize((CELL_W, CELL_H), Image.LANCZOS), float)
+    colour, rise = np.concatenate((colour, colour[::-1])), np.concatenate((rise, rise[::-1]))
+    colour = np.clip(np.round(colour / step) * step + 0.5, 0, 255).astype(np.uint8)
+    Image.fromarray(colour, 'RGB').save(JUMP / f'es_jump_{name}_b.color.png', optimize=True)
+    if relief:
+        n = normals(rise / 100 * relief)
+        Image.fromarray(np.clip(np.round(n / 4) * 4 + 0.5, 0, 255).astype(np.uint8), 'RGB').save(JUMP / f'es_jump_{name}_nm.normal.png', optimize=True)
+
+
+def jump_signs():
+    """Ten digits and M in one row, below it KM/H, START and an arrow"""
+    size = 128
+    img = Image.new('RGB', (16 * size, 4 * size), (22, 24, 28))
+    d = ImageDraw.Draw(img)
+    white, yellow = (244, 244, 238), (252, 196, 28)
+    d.rectangle((0, 0, 16 * size, 2 * size), fill=yellow)
+    for k, c in enumerate('0123456789M'):                              # 1 cell wide, 2 high, black on yellow
+        font = ImageFont.load_default(200)
+        x0, _, x1, _ = font.getbbox(c, stroke_width=8)
+        stretch = min(1.0, 0.8 * size / ((x1 - x0) * 1.35 * size / 150))
+        wide = words(Image.new('RGB', (1, 1)), c, 0, 0, 1.45 * size, white, stretch * 0.86)
+        words(img, c, (k + 0.5) * size - wide / 2, 0.28 * size, 1.45 * size, (20, 20, 22), stretch * 0.86)
+    wide = words(Image.new('RGB', (1, 1)), 'KM/H', 0, 0, 1.0 * size, white, 1.0)
+    words(img, 'KM/H', 13.5 * size - wide / 2, 0.5 * size, 1.0 * size, (20, 20, 22), 1.0)
+    for x, text, tone in ((0, 'START', white), (6, 'JUMP', yellow)):   # 6 cells wide, 2 high
+        wide = words(Image.new('RGB', (1, 1)), text, 0, 0, 1.3 * size, white, 1.02)
+        words(img, text, (x + 3) * size - wide / 2, 2.35 * size, 1.3 * size, tone, 1.02)
+    d.rectangle((12 * size, 2 * size, 16 * size, 4 * size), fill=(204, 24, 20))
+    for k in range(4):                                                 # arrows up the ramp
+        x = (12 + k) * size
+        d.polygon([(x + 0.12 * size, 3.7 * size), (x + 0.5 * size, 2.3 * size), (x + 0.88 * size, 3.7 * size), (x + 0.5 * size, 3.2 * size)], fill=white)
+    a = np.asarray(img)
+    Image.fromarray(np.concatenate((a, a[::-1])), 'RGB').quantize(64, dither=Image.Dither.NONE).convert('RGB').save(JUMP / 'es_jump_signs_b.color.png', optimize=True)
+
+
+def jump_lava():
+    """Dark plates of crust and what glows between them, 16 m wide"""
+    crack = Image.open(WATER / 'es_lava_b.color.png').resize((N, N), Image.LANCZOS)
+    a = np.asarray(crack, float)
+    heat = np.clip(a[..., 3:] / 255, 0, 1)
+    rough = noise(2) * 5 + noise(12) * 6
+    crust = np.dstack((46 + rough, 22 + rough * 0.6, 16 + rough * 0.5)) + np.array((70, 14, 0), float) * np.clip(noise(40) * 0.5 + 0.5, 0, 1.4)[..., None]
+    lava_ = crust * (1 - heat) + a[..., :3] * heat
+    save = lambda arr, name: Image.fromarray(np.clip(np.round(arr / 3) * 3 + 0.5, 0, 255).astype(np.uint8), 'RGB').save(JUMP / name, optimize=True)
+    save(lava_, 'es_jump_lava_b.color.png')
+    save(a[..., :3] * heat ** 1.5, 'es_jump_lava_g.color.png')
+
+
+def jump():
+    global rng
+    rng = np.random.default_rng(51)
+    cream = (236, 230, 214)
+    jump_picture([
+        loco((176, 30, 26), (232, 226, 210), '48 217'), loco((28, 66, 128), (240, 196, 52), '218 06'),
+        loco((40, 92, 60), (232, 226, 210), '232 11'), ends(),
+        box_car((122, 58, 40), 'SUMMER', cream), box_car((104, 112, 116), 'CARGO', cream),
+        container((26, 84, 148), 'ENDLESS', cream), container((178, 42, 32), 'SUMMER', cream),
+        container((222, 158, 30), 'JUNGLE', (40, 40, 42)), container((44, 120, 78), 'LAGOON', cream),
+        tank((198, 200, 200), (196, 40, 30), 'FLAMMABLE'), hopper((108, 84, 66)),
+        coach((228, 216, 186), (122, 26, 34)), coach((222, 222, 214), (30, 78, 110)),
+        container((214, 214, 208), 'BIG JUMP', (196, 34, 28)), lorry(),
+    ], 'trains', 2, 6)
+    jump_signs()
+    jump_lava()
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -823,7 +1138,7 @@ def icon():
 
 
 if __name__ == '__main__':
-    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE):
+    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE, JUMP):
         folder.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
@@ -834,3 +1149,4 @@ if __name__ == '__main__':
     lava()
     autumn()
     bridge()
+    jump()

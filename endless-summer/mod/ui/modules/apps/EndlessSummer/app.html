@@ -61,6 +61,16 @@
     .endless-summer .key svg { width: 15px; height: 15px; margin: 0 auto; }
     .endless-summer .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; }
     .endless-summer .small { flex: none; padding: 3px 9px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .main { font-weight: 700; color: var(--ink); background: var(--accent); }
+    .endless-summer .main:hover { background: var(--accent); filter: brightness(1.12); }
+    .endless-summer .pair { display: flex; gap: 7px; }
+    .endless-summer .pair .wide { margin-top: 7px; }
+    .endless-summer .wide:disabled { opacity: 0.45; cursor: default; }
+    .endless-jump { position: fixed; z-index: 1000; top: 16%; left: 0; right: 0; pointer-events: none; text-align: center; color: #fff; text-shadow: 0 3px 0 #17230a, 0 0 26px rgba(0, 0, 0, 0.65); font-family: "Open Sans", "Segoe UI", sans-serif; animation: es-pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1); }
+    .endless-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+    .endless-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #c9f06a; }
+    .endless-jump.crash span { color: #ff8a66; }
+    @keyframes es-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
     .endless-summer .steps .off { color: #ffb4a0; }
   </style>
@@ -104,6 +114,27 @@
         <p class="note" ng-if="!s.enabled">Turn the mod on to see the bridge.</p>
         <h4>Bridges I placed</h4>
       </div>
+      <div ng-switch-when="jump">
+        <h4>What to jump over</h4>
+        <div class="bad" ng-if="s.jumpProblem">{{ s.jumpProblem }}</div>
+        <div class="grid">
+          <button ng-repeat="j in jumps" ng-class="{on: s.jump === j.id}" ng-click="set('jump', j.id)"><span class="pic" ng-style="j.style"></span><span class="cap">{{ j.name }}</span></button>
+        </div>
+        <button class="wide main" ng-click="jumpHere()" ng-disabled="!s.enabled || s.jumpBusy">{{ s.jumpBusy ? 'Building the jump…' : 'Build it here' }}</button>
+        <div class="pair" ng-if="s.jump && s.jumpInfo">
+          <button class="wide" ng-click="jumpStart()">Car to the start</button>
+          <button class="wide" ng-click="set('jump', 0)">Take it away</button>
+        </div>
+        <div class="steps" ng-if="s.jump && s.jumpInfo">
+          <h4>The jump</h4>
+          <div><span>Speed you need</span><span>{{ s.jumpInfo.speed }} km/h</span></div>
+          <div><span>Gap</span><span>{{ s.jumpInfo.gap }} m</span></div>
+          <div><span>Run-up</span><span>{{ s.jumpInfo.run }} m</span></div>
+          <div ng-if="s.jumpInfo.best"><span>Longest so far</span><span>{{ s.jumpInfo.best }} m</span></div>
+        </div>
+        <p class="note" ng-if="!s.enabled">Turn the mod on to build a jump.</p>
+        <p class="note" ng-if="s.enabled && !s.jumpInfo && !s.jumpBusy">Stop at the edge of a cliff with the nose of the car where you want to jump. Flat ground works too.</p>
+      </div>
       <div ng-switch-when="info">
         <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
         <div class="bad" ng-if="s.error">{{ s.error }}</div>
@@ -116,7 +147,7 @@
 
       <div ng-repeat="v in sliders" ng-if="v.page === view.page">
         <h4>{{ label(v) }}</h4>
-        <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
+        <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === value(v, $index)}" ng-click="set(v.key, value(v, $index))">{{ name }}</button></div>
       </div>
       <h4 ng-if="view.page === 'nature' || view.page === 'roads'">{{ view.page === 'roads' ? 'Tracks' : 'Details' }}</h4>
       <label ng-repeat="w in switches" ng-if="w.page === view.page && shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>

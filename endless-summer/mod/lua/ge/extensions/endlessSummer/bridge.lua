@@ -3,10 +3,10 @@
 -- Nothing of the bridge itself is moved or changed. It is measured with rays from above: where its deck runs, how wide
 -- it is, how high its walls are. Then new parts are laid round it: a new road, something new over the old walls, lamps and
 -- what else belongs to the design, see DESIGNS. Taking them away leaves the bridge as it was.
--- The parts are ProceduralMesh objects like those of the game's track builder. More than some 20000 triangles in one of
--- them hang the game, so there are many small ones.
+-- The parts are ProceduralMesh objects like those of the game's track builder, see mesh.lua.
 
 local util = require('ge/extensions/endlessSummer/util')
+local mesh = require('ge/extensions/endlessSummer/mesh')
 local abs, ceil, cos, floor, huge, max, min, pi, sin, sqrt = math.abs, math.ceil, math.cos, math.floor, math.huge, math.max, math.min, math.pi,
   math.sin, math.sqrt
 
@@ -31,7 +31,7 @@ local STEP = 4            -- metres between two measured sections
 local LONGEST = 3000      -- metres in each direction
 local REACH = 16          -- metres from the middle of the deck to its edge at most
 local LIFT = 0.03         -- the new surface lies this much above the old one
-local CHUNK, FULL = 160, 6000 -- metres and triangles of one mesh
+local CHUNK = 160         -- metres in one mesh
 local POST_EVERY = 8      -- metres from one post in the wall to the next, about
 local LAMP_EVERY = 4      -- a pair of lamps on every fourth post
 local WALL = 0.95         -- metres, the least height of a wall. It is the same for every design
@@ -41,7 +41,6 @@ local LIGHTS, LIGHTS_FAR = 14, 160 -- real lights at night, moved to the lamps n
 local clock = os.clockhp or os.clock
 local job, sliceEnd = nil, 0
 local known = nil         -- the measured bridge { at = {x, y, z}, sections, length, ... }
-local names = {}          -- the meshes that stand
 local lamps, lit, wait = {}, false, 0
 local WARM = '1 0.72 0.42 1'
 local tint = WARM         -- the colour of the lamps
@@ -460,153 +459,10 @@ end
 
 -- building ------------------------------------------------------------------------------------
 
-local parts, triangles, origin, meshes = {}, 0, nil, 0
-
-local function part(material)
-  local p = parts[material]
-  if not p then
-    p = { verts = {}, uvs = {}, normals = {}, faces = {}, material = material }
-    parts[material] = p
-  end
-  return p
-end
-
--- Points are { x, y, z }. A face has four corners in a row round it, uv is { u, v } for each. It looks where (ox, oy, oz) points.
--- The engine wants the corners clockwise, seen from the side that shows.
-local function quad(p, a, b, c, d, ua, ub, uc, ud, ox, oy, oz)
-  local e1x, e1y, e1z, e2x, e2y, e2z = c[1] - a[1], c[2] - a[2], c[3] - a[3], d[1] - b[1], d[2] - b[2], d[3] - b[3]
-  local nx, ny, nz = e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x
-  local size = sqrt(nx * nx + ny * ny + nz * nz)
-  if size < 1e-9 then return end
-  if nx * ox + ny * oy + nz * oz > 0 then b, d, ub, ud = d, b, ud, ub else size = -size end
-  local v, u, n, f = p.verts, p.uvs, p.normals, p.faces
-  local i, k = #v, #n
-  n[k + 1] = { x = nx / size, y = ny / size, z = nz / size }
-  for _, q in ipairs({ a, b, c, d }) do v[#v + 1] = { x = q[1] - origin[1], y = q[2] - origin[2], z = q[3] - origin[3] } end
-  for _, q in ipairs({ ua, ub, uc, ud }) do u[#u + 1] = { u = q[1], v = q[2] } end
-  for _, q in ipairs({ 0, 1, 2, 0, 2, 3 }) do f[#f + 1] = { v = i + q, u = i + q, n = k } end
-  triangles = triangles + 2
-end
-
-local SPOT = { 0.3, 0.5 } -- of the picture of the stone, without joints. A plain colour does not care.
-
--- Four sides between two rings of four corners { left front, right front, right back, left back }. The faces look away from the middle.
--- `ends`: 1 closes the first ring, 2 the second, 3 both. `long`: the picture runs on from ring to ring, else it stands upright
-local function hull(p, low, high, ends, long)
-  local mx, my, mz = 0, 0, 0
-  for i = 1, 4 do
-    mx, my, mz = mx + (low[i][1] + high[i][1]) / 8, my + (low[i][2] + high[i][2]) / 8, mz + (low[i][3] + high[i][3]) / 8
-  end
-  local tile = TILED[p.material]
-  local function far(a, b) return sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2) / tile end
-  for i = 1, 4 do
-    local k = i % 4 + 1
-    local a, b, c, d = low[i], low[k], high[k], high[i]
-    local ox, oy, oz = (a[1] + b[1] + c[1] + d[1]) / 4 - mx, (a[2] + b[2] + c[2] + d[2]) / 4 - my, (a[3] + b[3] + c[3] + d[3]) / 4 - mz
-    if not tile then
-      quad(p, a, b, c, d, SPOT, SPOT, SPOT, SPOT, ox, oy, oz)
-    elseif long or p.material == WOOD then -- the grain of the wood
-      local u, v, w, l = low[1][1] + low[1][2], i * 0.25, far(a, b), far(a, d)
-      quad(p, a, b, c, d, { u, v }, { u, v + w }, { u + l, v + w }, { u + l, v }, ox, oy, oz)
-    else
-      local w, u, v, h = far(a, b) / 2, i % 2 * 0.5, a[3] / tile, d[3] / tile
-      quad(p, a, b, c, d, { u - w, v }, { u + w, v }, { u + w, h }, { u - w, h }, ox, oy, oz)
-    end
-  end
-  for e, r in ipairs({ low, high }) do
-    if ends == 3 or ends == e then
-      local ox, oy, oz = (r[1][1] + r[3][1]) / 2 - mx, (r[1][2] + r[3][2]) / 2 - my, (r[1][3] + r[3][3]) / 2 - mz
-      local w, d = tile and far(r[1], r[2]), tile and far(r[2], r[3])
-      quad(p, r[1], r[2], r[3], r[4], tile and { 0, 0 } or SPOT, tile and { w, 0 } or SPOT, tile and { w, d } or SPOT, tile and { 0, d } or SPOT, ox, oy, oz)
-    end
-  end
-end
-
--- An upright box in the frame of a section: `off` metres to the left of the middle, `along` metres on the way
-local function point(f, off, along, z) return { f.x + f.nx * off + f.tx * along, f.y + f.ny * off + f.ty * along, z } end
-local function ring(f, off, along, z, wide, deep)
-  local w, d = wide / 2, deep / 2
-  return { point(f, off - w, along - d, z), point(f, off + w, along - d, z), point(f, off + w, along + d, z), point(f, off - w, along + d, z) }
-end
-local function box(p, f, off, along, z0, z1, wide, deep, ends, topWide, topDeep)
-  hull(p, ring(f, off, along, z0, wide, deep), ring(f, off, along, z1, topWide or wide, topDeep or deep), ends)
-end
-
--- A beam from one point to another, `wide` across and `high` upwards
-local function beam(p, a, b, wide, high, ends)
-  local dx, dy, dz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
-  local flat, l = sqrt(dx * dx + dy * dy), sqrt(dx * dx + dy * dy + dz * dz)
-  if l < 0.01 then return end
-  local sx, sy = 1, 0
-  if flat > 0.001 then sx, sy = -dy / flat, dx / flat end
-  -- up = way x side
-  local ux, uy, uz = -dz * sy / l, dz * sx / l, (dx * sy - dy * sx) / l
-  if uz > 0 then ux, uy, uz = -ux, -uy, -uz end
-  local w, h = wide / 2, high / 2
-  local function around(q)
-    local function corner(s, u) return { q[1] + sx * s * w + ux * u * h, q[2] + sy * s * w + uy * u * h, q[3] + uz * u * h } end
-    return { corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1) }
-  end
-  hull(p, around(a), around(b), ends, true)
-end
-
--- A round bar through points, `r` its radius or one for each point. (sx, sy) is level and across the whole bar.
-local function tube(p, points, r, sides, sx, sy)
-  local rings = {}
-  for i, q in ipairs(points) do
-    local a, b = points[i - 1] or q, points[i + 1] or q
-    local dx, dy, dz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
-    local l = sqrt(dx * dx + dy * dy + dz * dz)
-    local ux, uy, uz = -dz * sy / l, dz * sx / l, (dx * sy - dy * sx) / l
-    local radius = type(r) == 'table' and r[i] or r
-    rings[i] = {}
-    for k = 0, sides - 1 do
-      local c, s = cos(2 * pi * k / sides), sin(2 * pi * k / sides)
-      local nx, ny, nz = sx * c + ux * s, sy * c + uy * s, uz * s
-      rings[i][k] = { q[1] + nx * radius, q[2] + ny * radius, q[3] + nz * radius, nx, ny, nz }
-    end
-  end
-  local v, n = p.verts, p.normals
-  for i = 2, #rings do
-    for k = 0, sides - 1 do
-      local a, b, c, d = rings[i - 1][k], rings[i - 1][(k + 1) % sides], rings[i][(k + 1) % sides], rings[i][k]
-      local first, at = #n, #v
-      quad(p, a, b, c, d, SPOT, SPOT, SPOT, SPOT, a[4] + c[4], a[5] + c[5], a[6] + c[6])
-      if #v > at then -- round, not with edges: a normal of its own for each corner
-        n[first + 1] = nil
-        for j = at + 1, #v do
-          local best, dist = a, huge
-          for _, q in ipairs({ a, b, c, d }) do
-            local far = abs(q[1] - origin[1] - v[j].x) + abs(q[2] - origin[2] - v[j].y) + abs(q[3] - origin[3] - v[j].z)
-            if far < dist then best, dist = q, far end
-          end
-          n[#n + 1] = { x = best[4], y = best[5], z = best[6] }
-        end
-        for j = #p.faces - 5, #p.faces do p.faces[j].n = first + p.faces[j].v - at end
-      end
-    end
-  end
-end
-
--- Hands what is built so far to the engine
-local function emit(all)
-  if triangles == 0 or not all and triangles < FULL then return end
-  local list = {}
-  for _, p in pairs(parts) do if #p.faces > 0 then list[#list + 1] = p end end
-  table.sort(list, function(a, b) return a.material < b.material end)
-  local name = MESH .. #names + 1
-  local old = scenetree.findObject(name)
-  if old then old:delete() end
-  local obj = createObject('ProceduralMesh')
-  obj.canSave = false
-  obj:registerObject(name)
-  scenetree.MissionGroup:addObject(obj)
-  names[#names + 1] = name
-  obj:createMesh({ list })
-  obj:setPosition(vec3(origin[1], origin[2], origin[3]))
-  parts, triangles, meshes = {}, 0, meshes + 1
-  coroutine.yield()
-end
+local shapes = mesh.new(MESH, TILED, { [WOOD] = true })
+local part, quad, point, box, beam, tube, turned, emit, origin, beginAt = shapes.part, shapes.quad, shapes.point, shapes.box, shapes.beam, shapes.tube,
+  shapes.turned, shapes.emit, shapes.origin, shapes.from
+local SPOT = mesh.SPOT
 
 -- The bridge at `s` metres from its start: place, way, and by side the wall, the ground and `plane`, see measure()
 local function frameAt(list, s)
@@ -720,30 +576,7 @@ local function bloom(at, r, kind, turn)
   end
 end
 
--- A flag in the wind on a pole. which: 1 red and white, 2 chequered, 3 yellow and black, 4 blue and white
-local function flag(f, off, along, z, tall, which, wide, high)
-  local p, u0 = part(RACE), (which - 1) / 4 + 0.004
-  tube(part(IRON), { point(f, off, along, z), point(f, off, along, z + tall) }, { 0.035, 0.02 }, 5, f.nx, f.ny)
-  local function edge(k)
-    local t = k / 4
-    return point(f, off + 0.16 * wide * sin(t * 5 + which) * t, along + 0.03 + wide * t, 0), z + tall - 0.04 - 0.1 * high * t, u0 + t * 0.242
-  end
-  for k = 1, 4 do
-    local a, za, ua = edge(k - 1)
-    local b, zb, ub = edge(k)
-    for _, way in ipairs({ -1, 1 }) do
-      quad(p, { a[1], a[2], za - high }, { b[1], b[2], zb - high }, { b[1], b[2], zb }, { a[1], a[2], za }, { ua, 0.378 }, { ub, 0.378 }, { ub, 0.497 }, { ua, 0.497 },
-        f.nx * way, f.ny * way, 0)
-    end
-  end
-end
-
--- A round thing from its outline: { radius, height } from below, `size` times as big
-local function turned(p, f, off, along, z, outline, sides, size)
-  local points, r = {}, {}
-  for i, o in ipairs(outline) do points[i], r[i] = point(f, off, along, z + o[2] * (size or 1)), o[1] * (size or 1) end
-  tube(p, points, r, sides, f.nx, f.ny)
-end
+local function flag(...) shapes.flag(part(RACE), part(IRON), ...) end
 
 local URN = { { 0.17, 0 }, { 0.13, 0.08 }, { 0.09, 0.2 }, { 0.26, 0.34 }, { 0.34, 0.5 }, { 0.33, 0.66 }, { 0.4, 0.72 }, { 0.3, 0.74 } }
 local BALL = { { 0.12, 0 }, { 0.1, 0.07 }, { 0.2, 0.13 }, { 0.26, 0.22 }, { 0.28, 0.33 }, { 0.26, 0.44 }, { 0.17, 0.55 }, { 0.02, 0.6 } }
@@ -1230,8 +1063,7 @@ local function arcade(b, arch)
     local mid = frameAt(b.list, (s0 + s1) / 2)
     local depth = mid.flat - low(mid)
     if i == 1 or floor(q.s / CHUNK) ~= floor(p.s / CHUNK) then
-      emit(true)
-      origin = { mid.x, mid.y, mid.z }
+      beginAt({ mid.x, mid.y, mid.z })
     end
     local open = depth > 1.7 and s1 - s0 > 4
     local crown = min(1.5, depth * 0.4)
@@ -1304,8 +1136,8 @@ local function legs(b, every, leg)
   for _, f in ipairs(place(b, shares(b, max(1, floor(b.length / every + 0.5))), { 0, 3, -3, 6, -6, 9, -9 })) do
     local chunk = floor(f.s / CHUNK)
     if chunk ~= last then
-      emit(true)
-      origin, last = { f.x, f.y, f.z }, chunk
+      beginAt({ f.x, f.y, f.z })
+      last = chunk
     end
     local low = min(f.left.ground, f.right.ground) - 2
     if f.free and f.flat - low > 4.5 then leg(f, f.left.out, -f.right.out, f.flat - 0.9, low) end
@@ -1463,9 +1295,8 @@ local function build(b, look)
   local i, count = 1, 0
   for k = 0, n - 1 do
     local f, g = frames[k], frames[k + 1]
-    if not origin or floor(f.s / CHUNK) ~= floor((f.s - panel) / CHUNK) then
-      emit(true)
-      origin = { f.x, f.y, f.z }
+    if not origin() or floor(f.s / CHUNK) ~= floor((f.s - panel) / CHUNK) then
+      beginAt({ f.x, f.y, f.z })
     end
     while i < #list and list[i].s < g.s - 0.001 do
       deck(list[i], list[i + 1], b.lift, look)
@@ -1501,7 +1332,7 @@ local function build(b, look)
   be:reloadCollision() -- the wheels run on the new road, and a pier is solid
   M.info = { length = floor(b.length + 0.5), height = floor(b.height + 0.5), arches = arches, lamps = count }
   log('I', 'endlessSummer', string.format('bridge: %d m long, up to %d m high, %d sections, %d meshes, %d arches, %d lamps, lift %.3f',
-    M.info.length, M.info.height, #list, meshes, arches, count, b.lift))
+    M.info.length, M.info.height, #list, shapes.count(), arches, count, b.lift))
 end
 
 -- lamps at night ------------------------------------------------------------------------------
@@ -1595,12 +1426,8 @@ function M.darken() lamps = {} end
 -- from outside --------------------------------------------------------------------------------
 
 local function clear()
-  local stood = #names > 0
-  for _, name in ipairs(names) do
-    local obj = scenetree.findObject(name)
-    if obj then obj:delete() end
-  end
-  names, lamps, parts, triangles, origin, meshes = {}, {}, {}, 0, nil, 0
+  local stood = shapes.clear()
+  lamps = {}
   dropLights()
   if lit then glow(false) end
   lit, wait = false, 0

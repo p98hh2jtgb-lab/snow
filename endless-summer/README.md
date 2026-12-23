@@ -4,12 +4,26 @@ BeamNG.drive mod that turns any map into a green summer jungle or a golden autum
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island, the autumn trees from East Coast USA. They are used by path, not copied into the mod.
 
-**Status: 1.6, the eight bridges, the new panel and its key not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod, and put placed bridges back.
+**Status: 1.7, the jump, the eight bridges, the new panel and its key not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod, and put placed bridges back.
 
-New in 1.6:
+New in 1.7, **the big jump** over trains or lorries that stand side by side above lava:
+
+1. Stop at the edge of a cliff, with the nose of the car where you want to jump. Flat ground works too.
+2. Open the page **Jump** and press **Build it here**. The mod measures the ground behind and ahead of the car and builds everything to fit: a smooth run-up of up to 260 m, the ramp at the edge, the trains, the lava below, and a landing that slopes away under the car. Trees and rocks of the forest in the way are taken out for as long as the jump stands.
+3. The car stands on the start line now. **Speed you need** is in the panel and on the sign before the ramp.
+
+- **How many**: 2 to 12. The more, the longer the gap and the faster you have to be.
+- **Slow motion in the air**: from the ramp to the landing. A speed you choose yourself in the meantime stays.
+- **Ring of fire**: above the train in the middle. It is solid, so hit the middle of it.
+- After a jump the metres stand on the screen in big letters, also while the panel is hidden. Signs along the landing show them too.
+- **Car to the start** puts the car back and repairs it, for the next take. **Take it away** removes the jump.
+- A car that falls into the lava blows up. The trains and lorries are solid and do not break.
+- The place is kept for each map. To move the jump, stop somewhere else and press **Build it here** again.
+
+Since 1.6:
 
 - **Numpad 5 hides the panel**, all of it, and brings it back. The button with the eye in the panel does the same. The key can be changed under Options > Controls > Gameplay. The game uses numpad 5 to centre the camera. With the mod it does only the panel.
-- **The panel has five pages:** Weather, Nature, Bridges, Roads and Info. Each bridge is a picture.
+- **The panel has pages:** Weather, Nature, Bridges, Jump, Roads and Info. Each bridge is a picture.
 - **Eight bridges** instead of four. Only the old stone one was kept. All have walls as high as those of the stone bridge, lamps along both sides and decorations on the posts, and none has a steel frame above the road:
   - **Old stone**: a cobbled street, a balustrade, lanterns with flower baskets, urns, stone arches.
   - **Red brick**: brick walls and arches, double lamps, flower troughs.
@@ -87,7 +101,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 1.6**.
+3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 1.7**.
 
 Numpad 5 shows and hides the panel. A key that switches the summer on and off can be bound under Options > Controls > Gameplay.
 
@@ -107,6 +121,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - Lava glows in the picture but gives no light to the banks at night. Cars float and sink in it as in water.
 - The new surface of the bridge lies 3 to 4 cm above the old one, so there is a small edge at both ends. Everything on it is solid. The pillars of the old bridge keep their look, they can show between the new arches or legs.
 - Bridges painted with the forest brush of the editor are not remembered, and a bridge from a mod only comes back while that mod is installed.
+- The jump needs a car that reaches the speed on the sign within its run-up. Buildings and things that do not belong to a forest are not taken out of the way.
 - Trunks stop a car, bushes do not.
 - With **Autumn trees replace old** off, the map's own trees turn golden near the camera and stay green far away.
 

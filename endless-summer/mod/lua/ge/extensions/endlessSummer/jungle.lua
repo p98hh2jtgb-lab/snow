@@ -85,6 +85,9 @@ local made = {}              -- our plants, items of the forest `home`
 local home = nil             -- id
 local hurry = false          -- no pauses: the level or the Lua state goes away
 local materialsLoaded = false
+local strip = nil            -- strip(x, y): nothing may stand here, see keepFree()
+local cut = {}               -- what the map had there: { forest = id, item, group, x, y, z, shape }
+local oldOut = false         -- the map's own trees are out or on the way out
 
 local clock = os.clockhp or os.clock
 
@@ -427,7 +430,7 @@ local function grow(opts)
 
   -- Ground height at a spot where a plant may stand, else nil
   local function ground(x, y)
-    if mask[key(x, y, MASK)] then return nil end
+    if mask[key(x, y, MASK)] or strip and strip(x, y) then return nil end
     at:set(x, y, 0)
     local chance = opts.kinds[terrain:getMaterialIdxWs(at)]
     -- groves and clearings instead of an even sprinkle
@@ -456,7 +459,7 @@ local function grow(opts)
       return true
     end
     for _, f in ipairs(old[tile.key] or {}) do
-      if claim(f.x, f.y) then spots[#spots + 1] = { f.x, f.y, f.z, f.group } end
+      if not (strip and strip(f.x, f.y)) and claim(f.x, f.y) then spots[#spots + 1] = { f.x, f.y, f.z, f.group } end
     end
     -- the grid runs through the whole map, not tile by tile, so no seams show
     for gx = math.ceil(tile.x * TILE / step), math.ceil((tile.x + 1) * TILE / step) - 1 do
@@ -533,6 +536,78 @@ local function putOldPlantsBack()
   end
 end
 
+-- Everything that comes from a forest leaves the strip, also rocks. Ours for good, the map's own comes back later.
+local function giveBack(keep)
+  local back = false
+  for i = #cut, 1, -1 do
+    local c = cut[i]
+    if not keep(c.x, c.y) then
+      cut[i] = cut[#cut]
+      cut[#cut] = nil
+      local forest = scenetree.findObjectById(c.forest)
+      if forest and oldOut and c.group then -- the jungle stands in its place
+        swapped[#swapped + 1] = c
+        M.taken = M.taken + 1
+      elseif forest then
+        forest:getData():addItem(c.item)
+        back = true
+      end
+      changed()
+    end
+  end
+  return back
+end
+
+local function clearStrip()
+  if not strip then return end
+  local any = giveBack(strip)
+  local forest = home and scenetree.findObjectById(home)
+  local data = forest and forest:getData()
+  for i = #made, 1, -1 do
+    local p = made[i]:getPosition()
+    if strip(p.x, p.y) then
+      if data then data:removeItem(made[i]) end
+      made[i] = made[#made]
+      made[#made] = nil
+      M.planted, any = M.planted - 1, true
+      changed()
+    end
+    pace()
+  end
+  for _, wood in ipairs(objectsOf('Forest')) do
+    local id, items = wood:getId(), wood:getData()
+    for round = 1, 2 do -- the second time finds what would not go
+      for _, item in ipairs(items:getItems()) do
+        local p = item:getPosition()
+        local itemData = strip(p.x, p.y) and item:getData()
+        if itemData and not tostring(call(itemData, 'getName') or ''):find(ITEM_PREFIX, 1, true) then
+          local shape = tostring(itemData:getShapeFile())
+          local c = { forest = id, item = item, shape = shape, group = judge(shape, itemData, item).group, x = p.x, y = p.y, z = p.z }
+          if round == 1 then
+            items:removeItem(item)
+            cut[#cut + 1], any = c, true
+            changed()
+          else
+            for i = #cut, 1, -1 do if place(cut[i]) == place(c) then table.remove(cut, i) end end
+          end
+        end
+        pace()
+      end
+    end
+  end
+  if any then
+    redraw()
+    if not hurry then be:reloadCollision() end
+  end
+end
+
+local function restoreStrip()
+  if giveBack(function() return false end) then
+    redraw()
+    if not hurry then be:reloadCollision() end
+  end
+end
+
 -- Puts work at the end of the list. Work it makes pointless is dropped, also when it is half done.
 local function add(kind, drops, work)
   for i = #tasks, 1, -1 do
@@ -542,8 +617,24 @@ local function add(kind, drops, work)
   M.busy = true
 end
 
-function M.takeOld() add('take', 'putBack', takeOldPlants) end
-function M.putBack() add('putBack', 'take', putOldPlantsBack) end
+function M.takeOld()
+  oldOut = true
+  add('take', 'putBack', takeOldPlants)
+end
+function M.putBack()
+  oldOut = false
+  add('putBack', 'take', putOldPlantsBack)
+  if strip then add('strip', 'restore', clearStrip) end -- some of them may stand there
+end
+-- test(x, y): no plant and no other thing of a forest may stand there, for the jump
+function M.keepFree(test)
+  strip = test
+  add('strip', 'restore', clearStrip)
+end
+function M.release()
+  strip = nil
+  add('restore', 'strip', restoreStrip)
+end
 function M.clear() add('clear', 'grow', removePalms) end
 function M.grow(opts)
   add('grow', 'clear', function()
@@ -569,6 +660,7 @@ end
 function M.leave()
   tasks, hurry = {}, true
   M.clear()
+  M.release()
   M.putBack()
   while M.busy do
     local err = M.update()
