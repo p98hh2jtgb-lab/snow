@@ -415,8 +415,9 @@ def autumn():
     falling_leaves()
 
 
-def bridge_picture(arr, name, kind, size=1024):
-    img = Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8), 'RGB')
+def bridge_picture(arr, name, kind, size=1024, step=1):
+    """`step` 4: only every fourth shade, which nobody sees in rough stone, but the file is half as big"""
+    img = Image.fromarray(np.clip(np.round(arr / step) * step + 0.5, 0, 255).astype(np.uint8), 'RGB')
     img.resize((size, size), Image.LANCZOS).save(BRIDGE / f'es_bridge_{name}.{kind}.png', optimize=True)
 
 
@@ -437,8 +438,8 @@ def bridge():
         line = np.clip((wide / 2 - np.abs(u - middle)) * N + 0.5, 0, 1) * worn
         road = road * (1 - line[..., None]) + np.array(colour, float) * (0.94 + 0.04 * grain[..., None]) * line[..., None]
         height = height * (1 - 0.7 * line)
-    bridge_picture(road, 'road_b', 'color')
-    bridge_picture(normals(height), 'road_nm', 'normal')
+    bridge_picture(road, 'road_b', 'color', step=4)
+    bridge_picture(normals(height), 'road_nm', 'normal', step=4)
 
     # light stone, 2 m long. Round v = 0 a wall from top to bottom with a sunk panel, round v = 0.5 plain
     def smooth(d, soft):
@@ -454,8 +455,8 @@ def bridge():
     stone = np.array((199, 188, 168), float) * tone[..., None]
     stone *= (1 - 0.17 * (sunk - inner) - 0.42 * joint)[..., None]
     height = 5 * (1 - sunk) + 4 * inner - 4 * joint + 0.35 * speck
-    bridge_picture(stone, 'stone_b', 'color')
-    bridge_picture(normals(gaussian_filter(height, 1, mode='wrap')), 'stone_nm', 'normal')
+    bridge_picture(stone, 'stone_b', 'color', step=4)
+    bridge_picture(normals(gaussian_filter(height, 1, mode='wrap')), 'stone_nm', 'normal', step=4)
 
     # painted steel: rivets along both edges, three grooves in the middle, a seam. u = 0.2, v = 0.5 stays plain
     height, shade = np.zeros((N, N)), np.zeros((N, N))
@@ -472,9 +473,186 @@ def bridge():
     height -= 4 * seam
     shade -= 0.25 * seam
     dirt = 0.02 * noise(20) + 0.012 * noise(2)
-    for name, colour in (('red', (186, 50, 28)), ('white', (229, 226, 214)), ('blue', (44, 104, 142))):
+    for name, colour in (('red', (186, 50, 28)), ('white', (229, 226, 214))):
         bridge_picture(np.array(colour, float) * (1 + shade + dirt)[..., None], f'steel_{name}_b', 'color', 512)
     bridge_picture(normals(gaussian_filter(height, 1.2, mode='wrap')), 'steel_nm', 'normal', 512)
+    race_bridge()
+    stone_bridge()
+    arch_bridge()
+
+
+def line_at(u, middle, wide):
+    return np.clip((wide / 2 - np.abs(u - middle)) * N + 0.5, 0, 1)
+
+
+def paint(picture, where, colour, grain):
+    where = where[..., None]
+    return picture * (1 - where) + np.array(colour, float) * (0.95 + 0.04 * grain[..., None]) * where
+
+
+def race_bridge():
+    """The race track: a road with kerbs, barriers with arrows, a chequered board, a board of lights, flags, a fence"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain = noise(0.8)
+    rubber = sum(np.exp(-((u - m) / 0.055) ** 2) for m in (0.3, 0.42, 0.58, 0.7))
+    tone = 52 + 5 * grain + 2 * noise(30) - 11 * rubber * (0.8 + 0.2 * noise(9))
+    road = np.dstack((tone, tone, tone * 1.03))
+    edge = np.minimum(u, 1 - u)
+    kerb = np.clip((0.088 - edge) * N + 0.5, 0, 1)
+    red = np.clip(np.sin(v * 16 * np.pi) * 40 + 0.5, 0, 1)
+    worn = 0.93 + 0.05 * noise(4)
+    road = paint(road, kerb, (232, 230, 224), grain)
+    road = paint(road, kerb * red * np.clip(worn, 0, 1), (200, 24, 20), grain)
+    road = paint(road, line_at(edge, 0.101, 0.014), (228, 228, 224), grain)
+    bridge_picture(road, 'race_road_b', 'color', step=4)
+
+    # four rows, and below them the same four the other way round: every row is there from above and from below
+    big = 2 * N
+    img = Image.new('RGB', (big, big), (14, 14, 16))
+    d = ImageDraw.Draw(img)
+    row = big // 4
+    d.rectangle((0, 0, big, row), fill=(232, 232, 230))         # white arrows on red
+    for k in range(-1, 8):
+        x, w = k * big / 8, big / 16
+        d.polygon([(x, 0), (x + w, 0), (x + w + row * 0.35, row / 2), (x + w, row), (x, row), (x + row * 0.35, row / 2)], fill=(196, 20, 20))
+    for y in (0, row - 26):
+        d.rectangle((0, y, big, y + 26), fill=(20, 20, 24))
+    side = row / 4
+    for i in range(4):                                          # chequers
+        for k in range(16):
+            d.rectangle((k * side, row + i * side, (k + 1) * side, row + (i + 1) * side), fill=(236, 236, 234) if (i + k) % 2 else (16, 16, 18))
+    pitch = row // 16                                           # a board of lights: arrows that point the way
+    for i in range(16):
+        for k in range(64):
+            lane = (k - abs(i - 7.5) * -1) % 16
+            on = 2 <= i <= 13 and 3 <= lane < 7
+            frame = i in (0, 15)
+            c = (255, 176, 26) if on else (210, 24, 20) if frame else (38, 36, 36)
+            x, y = k * big / 64 + pitch / 2, 2 * row + i * pitch + pitch / 2
+            r = pitch * (0.4 if on or frame else 0.26)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=c)
+    for k, (a, b) in enumerate((((204, 22, 22), (240, 240, 238)), (None, None), ((250, 196, 20), (20, 20, 24)), ((22, 74, 170), (240, 240, 238)))):
+        x0, y0, w = k * big // 4, 3 * row, big // 4             # flags
+        if a:
+            d.rectangle((x0, y0, x0 + w, big), fill=a)
+            d.rectangle((x0, y0 + row * 0.36, x0 + w, y0 + row * 0.64), fill=b)
+        else:
+            for i in range(6):
+                for j in range(6):
+                    d.rectangle((x0 + j * w / 6, y0 + i * row / 6, x0 + (j + 1) * w / 6, y0 + (i + 1) * row / 6), fill=(240, 240, 238) if (i + j) % 2 else (16, 16, 18))
+    half = np.asarray(img.resize((N, N), Image.LANCZOS), float) * (1 + 0.02 * noise(1.5) + 0.02 * noise(20))[..., None]
+    race = np.concatenate([half] + [half[k * N // 4:(k + 1) * N // 4] for k in (3, 2, 1, 0)])
+    race = Image.fromarray(np.clip(race + 0.5, 0, 255).astype(np.uint8), 'RGB').quantize(128, dither=Image.Dither.NONE).convert('RGB')
+    race.save(BRIDGE / 'es_bridge_race_b.color.png', optimize=True)
+
+    # a wire fence, half a metre of it
+    img = Image.new('L', (1024, 1024), 0)
+    d = ImageDraw.Draw(img)
+    for k in range(-8, 17):
+        x = k * 128
+        for lean in (1024, -1024):
+            d.line((x, 0, x + lean, 1024), fill=255, width=17)
+    wire = img.resize((256, 256), Image.LANCZOS)
+    wire.save(BRIDGE / 'es_bridge_fence_o.data.png', optimize=True)
+    Image.new('RGB', (256, 256), (150, 154, 158)).save(BRIDGE / 'es_bridge_fence_b.color.png', optimize=True)
+
+
+def stone_bridge():
+    """The old town: a street of small stones and a balustrade"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain = noise(0.8)
+    rows, columns = 72, 60
+    r = np.floor(v * rows).astype(int)
+    shift = np.where(r % 2, 0.5, 0.0)
+    c = np.floor(u * columns + shift).astype(int) % columns
+    fx, fy = (u * columns + shift) % 1 - 0.5, (v * rows) % 1 - 0.5
+    tones = rng.normal(0, 1, (rows, columns))[r, c]
+    dome = np.clip(1 - (np.abs(fx) / 0.47) ** 5, 0, 1) * np.clip(1 - (np.abs(fy) / 0.45) ** 5, 0, 1)
+    tone = (118 + 13 * tones + 5 * grain + 5 * noise(40)) * (0.42 + 0.58 * dome)
+    street = np.dstack((tone * 1.02, tone, tone * 0.96))
+    height = 5.5 * dome + 0.4 * tones + 0.4 * grain
+    slabs = np.clip((0.055 - np.minimum(u, 1 - u)) * N + 0.5, 0, 1)       # pale slabs along both sides
+    gap = np.maximum(line_at((v * 12) % 1, 0.5, 0.03), line_at(np.minimum(u, 1 - u), 0.055, 0.004))
+    pale = np.array((190, 180, 162), float) * (1 + 0.03 * grain + 0.03 * noise(16))[..., None] * (1 - 0.5 * gap)[..., None]
+    street = street * (1 - slabs[..., None]) + pale * slabs[..., None]
+    height = height * (1 - slabs) + (4 - 4 * gap) * slabs
+    dash = line_at(u, 0.5, 0.013) * (np.abs((v * 2) % 1 - 0.5) < 0.24)     # a broken line of white stones
+    street = street * (1 - 0.9 * dash[..., None]) + np.dstack([(214 + 6 * tones) * (0.5 + 0.5 * dome)] * 3) * 0.9 * dash[..., None]
+    bridge_picture(street, 'street_b', 'color', step=4)
+    bridge_picture(normals(gaussian_filter(height, 0.7, mode='wrap')), 'street_nm', 'normal', step=4)
+
+    # 2 m of balustrade, from its foot to its rail
+    w = np.abs(v - 0.5) * 2                                              # 0 in the middle, 1 at the top and the foot
+    half = 0.5 * np.interp(w, [0, 0.05, 0.12, 0.2, 0.42, 0.62, 0.72, 0.76, 0.8, 0.84, 1], [0.7, 0.7, 0.42, 0.44, 0.78, 0.66, 0.46, 0.46, 0.8, 0.8, 0.8])
+    fx = (u * 8) % 1 - 0.5
+    bulge = np.sqrt(np.clip(1 - (fx / half) ** 2, 0, 1))
+    rail = np.clip((w - 0.83) * 60, 0, 1)
+    solid = np.clip((half - np.abs(fx)) * 40 + 0.5, 0, 1)
+    shade = np.where(solid > 0.5, 0.62 + 0.38 * bulge ** 0.6, 0.16) * (1 - rail) + rail
+    groove = np.maximum(line_at(w, 0.845, 0.018), line_at(w, 0.93, 0.012))
+    shade = shade * (1 - 0.35 * groove)
+    tone = 1 + 0.03 * noise(0.9) + 0.045 * noise(22) + 0.02 * noise(4)
+    bridge_picture(np.array((208, 196, 172), float) * (shade * tone)[..., None], 'balus_b', 'color', step=4)
+    height = 26 * bulge * solid * (1 - rail) + 30 * rail - 5 * groove + 0.3 * grain
+    bridge_picture(normals(gaussian_filter(height, 1.2, mode='wrap')), 'balus_nm', 'normal', step=4)
+
+    # 4 m of a wall of big blocks, for the arches
+    rows, columns = 8, 5
+    r = np.floor(v * rows).astype(int)
+    shift = np.array([0, 0.5, 0.2, 0.7, 0.05, 0.55, 0.3, 0.8])[r]
+    c = np.floor(u * columns + shift).astype(int) % columns
+    fx, fy = (u * columns + shift) % 1, (v * rows) % 1
+    away = np.minimum(np.minimum(fx, 1 - fx) * N / columns, np.minimum(fy, 1 - fy) * N / rows)   # pixels to the next joint
+    block = np.clip((away - 2.5) / 6, 0, 1)
+    tones, warm = rng.normal(0, 1, (rows, columns))[r, c], rng.normal(0, 1, (rows, columns))[r, c]
+    rough = noise(6)
+    tone = (1 + 0.075 * tones + 0.045 * noise(1) + 0.05 * rough + 0.06 * noise(45)) * (0.55 + 0.45 * block)
+    wall = np.dstack((192 + 5 * warm, 178 + 2 * warm, 152 - 5 * warm)) * tone[..., None]
+    bridge_picture(wall, 'block_b', 'color', step=4)
+    bridge_picture(normals(gaussian_filter(7 * block + 2.2 * rough + 0.7 * noise(1.5), 0.8, mode='wrap')), 'block_nm', 'normal', step=4)
+
+    # flowers: two round bunches, red and pink with white, violet with yellow. No side is up, so they can hang any way.
+    big = 1024
+    colour, mask = Image.new('RGB', (2 * big, big), (52, 84, 34)), Image.new('L', (2 * big, big), 0)
+    d, m = ImageDraw.Draw(colour), ImageDraw.Draw(mask)
+    for b, petals in enumerate(([(206, 28, 40), (226, 52, 84), (238, 120, 150), (244, 236, 232)], [(126, 74, 176), (164, 112, 206), (240, 236, 240), (238, 192, 64)])):
+        spots = []
+        for _ in range(620):
+            a, q = random.uniform(0, math.tau), big * 0.43 * math.sqrt(random.random()) * random.uniform(0.86, 1.06)
+            spots.append((big * (b + 0.5) + q * math.cos(a), big * 0.5 + q * math.sin(a), a, q))
+        for i, (x, y, a, q) in enumerate(spots):
+            l, wide, tilt = random.uniform(44, 74), random.uniform(13, 21), a + random.uniform(-0.9, 0.9)
+            tip = (x + l * math.cos(tilt), y + l * math.sin(tilt))
+            tip = (min(max(tip[0], b * big + 8), (b + 1) * big - 8), min(max(tip[1], 8), big - 8))
+            sx, sy = -math.sin(tilt) * wide, math.cos(tilt) * wide
+            leaf = [(x, y), ((x + tip[0]) / 2 + sx, (y + tip[1]) / 2 + sy), tip, ((x + tip[0]) / 2 - sx, (y + tip[1]) / 2 - sy)]
+            g = random.uniform(0.55, 1.15) * (0.7 + 0.4 * i / 620)
+            d.polygon(leaf, fill=tuple(int(min(255, k * g)) for k in (74, 122, 44)))
+            m.polygon(leaf, fill=255)
+        for i in range(150):
+            x, y, a, q = random.choice(spots)
+            r = random.uniform(22, 38)
+            x, y = min(max(x, b * big + r + 6), (b + 1) * big - r - 6), min(max(y, r + 6), big - r - 6)
+            c = random.choice(petals)
+            g = random.uniform(0.8, 1.08)
+            flower(d, m, x, y, r, tuple(int(min(255, k * g)) for k in c), (244, 206, 84), 5)
+    colour.resize((N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_b.color.png', optimize=True)
+    mask.resize((N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_o.data.png', optimize=True)
+
+
+def arch_bridge():
+    """The road of the white bridge: smooth asphalt, white lines, a green-blue lane for bicycles along both sides"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain = noise(0.8)
+    tone = 60 + 5 * grain + 2 * noise(30)
+    road = np.dstack((tone, tone * 1.01, tone * 1.04))
+    edge = np.minimum(u, 1 - u)
+    lane = np.clip((0.12 - edge) * N + 0.5, 0, 1)
+    road = paint(road, lane * 0.9, (26, 116, 118), grain * 1.5)
+    worn = np.clip(0.95 + 0.04 * noise(3), 0.7, 1)
+    road = paint(road, line_at(edge, 0.127, 0.014) * worn, (232, 232, 228), grain)
+    road = paint(road, line_at(u, 0.5, 0.015) * (np.abs((v * 2) % 1 - 0.5) < 0.25) * worn, (232, 232, 228), grain)
+    bridge_picture(road, 'lane_b', 'color', step=4)
 
 
 def icon():

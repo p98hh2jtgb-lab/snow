@@ -17,13 +17,14 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
         { key: 'tracks', label: 'Tyre tracks on grass' },
         { key: 'sky', label: 'Clear summer sky', autumn: 'Low sun and haze' },
         { key: 'leaves', label: 'Falling leaves', only: 2 },
+        { key: 'keep', label: 'Keep bridges I placed' },
         { key: 'guard', label: 'Protect my FPS' }
       ]
       var levels = ['Off', 'Low', 'Medium', 'High']
       scope.sliders = [
         { key: 'roads', label: 'Dirt roads', names: ['As is', 'Asphalt', 'Gravel', 'Soil'] },
         { key: 'water', label: 'Rivers and water', names: ['As is', 'Lagoon', 'Blue', 'Green', 'Lava'] },
-        { key: 'bridge', label: 'The bridge under my car', names: ['As is', 'Red', 'White', 'Blue'] },
+        { key: 'bridge', label: 'The bridge under my car', names: ['As is', 'Red towers', 'Racing', 'White arches', 'Old stone'] },
         { key: 'jungle', label: 'Palms and jungle', autumn: 'Autumn forest', names: levels },
         { key: 'grass', label: 'Ground plants', names: levels }
       ]
@@ -32,6 +33,9 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
       scope.shown = function (x) { return !x.only || x.only === scope.s.season }
       scope.set = function (key, value) {
         bngApi.engineLua('extensions.endlessSummer.set("' + key + '", ' + value + ')')
+      }
+      scope.forget = function () {
+        bngApi.engineLua('extensions.endlessSummer.forget()')
       }
       scope.noon = function () {
         bngApi.engineLua('extensions.endlessSummer.noon()')

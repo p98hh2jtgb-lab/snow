@@ -5,6 +5,6 @@
   "description": "Turn any map into a green summer jungle or a golden autumn forest, even the desert",
   "css": {"left": "20px", "top": "120px", "width": "260px", "height": "700px"},
   "author": "p98hh2jtgb-lab",
-  "version": "1.4",
+  "version": "1.5",
   "directive": "endlessSummer"
 }

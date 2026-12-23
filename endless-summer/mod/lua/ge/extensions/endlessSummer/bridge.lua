@@ -1,8 +1,8 @@
 -- Endless Summer: a new look for one bridge, the one the player chose by standing on it.
 --
 -- Nothing of the bridge itself is moved or changed. It is measured with rays from above: where its deck runs, how wide
--- it is, how high its walls are. Then new parts are laid round it: fresh asphalt with lines, stone over the old walls,
--- a handrail, lamps, and for a long bridge towers, cables and a truss. Taking them away leaves the bridge as it was.
+-- it is, how high its walls are. Then new parts are laid round it: a new road, something new over the old walls, lamps and
+-- what else belongs to the design, see DESIGNS. Taking them away leaves the bridge as it was.
 -- The parts are ProceduralMesh objects like those of the game's track builder. More than some 20000 triangles in one of
 -- them hang the game, so there are many small ones.
 
@@ -12,14 +12,14 @@ local abs, ceil, cos, floor, huge, max, min, pi, sin, sqrt = math.abs, math.ceil
 
 local M = {
   busy = false,   -- still measuring or building
-  info = nil,     -- { length, height, towers, lamps } of the bridge that stands
+  info = nil,     -- { length, height, towers, arches, gates, lamps } of the bridge that stands
   problem = nil,  -- why there is none, for the panel
 }
 
 local FILE = '/art/endlessSummer/bridge/main.materials.json'
-local ROAD, STONE, GLASS, BEACON = 'endlessSummer_bridge_road', 'endlessSummer_bridge_stone', 'endlessSummer_bridge_glass', 'endlessSummer_bridge_beacon'
-local STEEL = { 'endlessSummer_bridge_red', 'endlessSummer_bridge_white', 'endlessSummer_bridge_blue' }
 local MESH, LIGHT = 'endlessSummer_bridge_', 'endlessSummer_bridge_light_'
+local ROAD, STONE, GLASS, BEACON, RED, WHITE, IRON = MESH .. 'road', MESH .. 'stone', MESH .. 'glass', MESH .. 'beacon', MESH .. 'red', MESH .. 'white', MESH .. 'iron'
+local RACE, BOARD, FENCE, BLOOM, BLOCK, BALUSTRADE = MESH .. 'race', MESH .. 'board', MESH .. 'fence', MESH .. 'bloom', MESH .. 'block', MESH .. 'balus'
 
 local SLICE = 0.004       -- seconds of work per frame
 local STEP = 4            -- metres between two measured sections
@@ -29,6 +29,7 @@ local LIFT = 0.03         -- the new surface lies this much above the old one
 local CHUNK, FULL = 160, 6000 -- metres and triangles of one mesh
 local TRUSS = 2.6         -- metres, height of the truss under the deck
 local LAMP_EVERY = 4      -- a pair of lamps at every fourth hanger
+local RAISE = 0.05        -- metres of the new wall above the old one
 local LIGHTS, LIGHTS_FAR = 14, 160 -- real lights at night, moved to the lamps nearest to the camera
 
 local clock = os.clockhp or os.clock
@@ -110,6 +111,7 @@ local function side(x, y, z, nx, ny)
         if not v or v < base + 0.2 then break end
         top, out = max(top, v), out + 0.1
       end
+      if out < face + 1.6 then out = border(out + 0.1, out, function(o) local v = at(o) return v and v >= base + 0.2 end) end
       if out >= face + 1.6 then out = face + 0.4 end -- a building or a pylon, not a wall
       local rim = out
       for _ = 1, 10 do
@@ -494,6 +496,10 @@ local function hull(p, low, high, plain, ends)
     local ox, oy, oz = (a[1] + b[1] + c[1] + d[1]) / 4 - mx, (a[2] + b[2] + c[2] + d[2]) / 4 - my, (a[3] + b[3] + c[3] + d[3]) / 4 - mz
     if plain then
       quad(p, a, b, c, d, plain, plain, plain, plain, ox, oy, oz)
+    elseif p.material == BLOCK then -- its picture is 4 m of a wall, and it runs on from one stone to the next
+      local w = sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2) / 8
+      local u, v, h = i % 2 * 0.5, a[3] / 4, d[3] / 4
+      quad(p, a, b, c, d, { u - w, v }, { u + w, v }, { u + w, h }, { u - w, h }, ox, oy, oz)
     else
       local w = sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)
       local l = sqrt((a[1] - d[1]) ^ 2 + (a[2] - d[2]) ^ 2 + (a[3] - d[3]) ^ 2) / max(w, 0.2)
@@ -538,10 +544,12 @@ local function beam(p, a, b, wide, high, plain, ends)
 end
 
 -- A round bar through points, `r` its radius or one for each point. (sx, sy) is level and across the whole bar.
-local function tube(p, points, r, sides, sx, sy)
+-- points.before and points.after, if given, are where it comes from and goes to. `uv`: the spot of the picture, else PLAIN
+local function tube(p, points, r, sides, sx, sy, uv)
   local rings = {}
+  uv = uv or PLAIN
   for i, q in ipairs(points) do
-    local a, b = points[max(1, i - 1)], points[min(#points, i + 1)]
+    local a, b = points[i - 1] or points.before or q, points[i + 1] or points.after or q
     local dx, dy, dz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
     local l = sqrt(dx * dx + dy * dy + dz * dz)
     local ux, uy, uz = -dz * sy / l, dz * sx / l, (dx * sy - dy * sx) / l
@@ -558,7 +566,7 @@ local function tube(p, points, r, sides, sx, sy)
     for k = 0, sides - 1 do
       local a, b, c, d = rings[i - 1][k], rings[i - 1][(k + 1) % sides], rings[i][(k + 1) % sides], rings[i][k]
       local first, at = #n, #v
-      quad(p, a, b, c, d, PLAIN, PLAIN, PLAIN, PLAIN, a[4] + c[4], a[5] + c[5], a[6] + c[6])
+      quad(p, a, b, c, d, uv, uv, uv, uv, a[4] + c[4], a[5] + c[5], a[6] + c[6])
       if #v > at then -- round, not with edges: a normal of its own for each corner
         n[first + 1] = nil
         for j = at + 1, #v do
@@ -616,6 +624,7 @@ local function frameAt(list, s)
     local e = {}
     for _, k in ipairs({ 'edge', 'out', 'plane', 'ground', 'z' }) do e[k] = blend(p[k], q[k], t) end
     e.wall = p.wall > 0 and q.wall > 0 and blend(p.wall, q.wall, t) or 0
+    e.tall = p.wall > 0 and q.wall > 0 and blend(p.tall, q.tall, t) or 0
     f[name] = e
   end
   return f
@@ -623,9 +632,61 @@ end
 
 local SIDES = { { 'left', 1 }, { 'right', -1 } }
 
--- Road, walkways, stone walls and handrails between two sections
-local function deck(a, b, lift, steel)
-  local road, stone = part(ROAD), part(STONE)
+-- What runs on top of the walls. `on(end, off, up)`: a point on them at the end 1 or 2 of the piece, metres from the middle of
+-- the wall and above its top. `at(metres)`: a frame there
+local rails = {}
+
+-- calls f(metres) for every `every` metres between two sections
+local function each(a, b, every, f)
+  for k = ceil(a.s / every), ceil(b.s / every) - 1 do f(k * every) end
+end
+
+function rails.hand(a, b, look, on, at)
+  local steel = part(look.steel)
+  beam(steel, on(1, 0, 0.2), on(2, 0, 0.2), 0.05, 0.05, PLAIN)
+  beam(steel, on(1, 0, 0.42), on(2, 0, 0.42), 0.1, 0.07, PLAIN)
+  each(a, b, 2, function(s)
+    local f, z = at(s)
+    box(steel, f, 0, 0, z, z + 0.4, 0.06, 0.06, PLAIN)
+  end)
+end
+
+-- Four slim bars, leaning out a little
+function rails.slim(a, b, look, on, at)
+  local steel = part(look.steel)
+  for k = 1, 4 do
+    local thick = k == 4 and 0.09 or 0.035
+    beam(steel, on(1, 0.05 * k, 0.17 * k), on(2, 0.05 * k, 0.17 * k), thick, thick, PLAIN)
+  end
+  each(a, b, 2, function(s)
+    local f, z, way = at(s)
+    beam(steel, point(f, 0, 0, z - 0.02), point(f, 0.2 * way, 0, z + 0.7), 0.05, 0.12, PLAIN)
+  end)
+end
+
+-- The fence of a race track, bent over the road at the top
+function rails.fence(a, b, look, on, at)
+  local iron, fence = part(IRON), part(FENCE)
+  local ua = (a.s - floor(a.s)) * 2
+  local ub = ua + (b.s - a.s) * 2
+  local out = on(1, 1, 0)
+  local mid = on(1, 0, 0)
+  for _, r in ipairs({ { 0, 0, 0, 1.9, 0, 3.8 }, { 0, 1.9, -0.45, 2.35, 3.8, 5.1 } }) do
+    quad(fence, on(1, r[1], r[2]), on(1, r[3], r[4]), on(2, r[3], r[4]), on(2, r[1], r[2]), { ua, r[5] }, { ua, r[6] }, { ub, r[6] }, { ub, r[5] },
+      mid[1] - out[1], mid[2] - out[2], 0)
+  end
+  beam(iron, on(1, 0, 1.9), on(2, 0, 1.9), 0.05, 0.05, PLAIN)
+  beam(iron, on(1, -0.45, 2.35), on(2, -0.45, 2.35), 0.05, 0.05, PLAIN)
+  each(a, b, 4, function(s)
+    local f, z, way = at(s)
+    beam(iron, point(f, 0.06 * way, 0, z - 0.02), point(f, 0.06 * way, 0, z + 1.9), 0.09, 0.09, PLAIN)
+    beam(iron, point(f, 0.06 * way, 0, z + 1.9), point(f, -0.4 * way, 0, z + 2.37), 0.07, 0.07, PLAIN)
+  end)
+end
+
+-- Road, walkways, walls and what runs on top of them between two sections
+local function deck(a, b, lift, look)
+  local road, stone = part(MESH .. look.road), part(STONE)
   local la, lb = a.s / 12, b.s / 12
   local function at(s, off, z) return { s.x + s.nx * off, s.y + s.ny * off, z } end
   for k = 1, 4 do
@@ -633,7 +694,6 @@ local function deck(a, b, lift, steel)
     quad(road, at(a, p.off, p.z + lift), at(a, q.off, q.z + lift), at(b, r.off, r.z + lift), at(b, t.off, t.z + lift),
       { (k - 1) / 4, la }, { k / 4, la }, { k / 4, lb }, { (k - 1) / 4, lb }, 0, 0, 1)
   end
-  la, lb = a.s / 2, b.s / 2
   for _, w in ipairs(SIDES) do
     local e, g, way = a[w[1]], b[w[1]], w[2]
     if e.wall > 0 and g.wall > 0 then
@@ -642,21 +702,29 @@ local function deck(a, b, lift, steel)
       local fa, fb = e.edge - 0.04, g.edge - 0.04        -- the inner face
       local za, zb = max(e.z, ra.z), max(g.z, rb.z)      -- the walkway
       local ox, oy = a.nx * way, a.ny * way
-      local function face(o1, z1, o2, z2, p1, y1, p2, y2, v1, v2, x, y, z)
-        quad(stone, at(a, o1 * way, z1), at(a, o2 * way, z2), at(b, p2 * way, y2), at(b, p1 * way, y1), { la, v1 }, { la, v2 }, { lb, v2 }, { lb, v1 }, x, y, z)
+      -- `skin`: { material, v below, v above, metres of the way in one picture }. The arrows on it point the way of the traffic.
+      local function face(skin, o1, z1, o2, z2, p1, y1, p2, y2, x, y, z)
+        local u1, u2 = -way * a.s / skin[4], -way * b.s / skin[4]
+        quad(part(skin[1]), at(a, o1 * way, z1), at(a, o2 * way, z2), at(b, p2 * way, y2), at(b, p1 * way, y1),
+          { u1, skin[2] }, { u1, skin[3] }, { u2, skin[3] }, { u2, skin[2] }, x, y, z)
       end
       local ka, kb = abs(ra.off), abs(rb.off)
-      if za - ra.z > 0.03 or zb - rb.z > 0.03 then face(ka, ra.z, ka, za + lift, kb, rb.z, kb, zb + lift, 0.4, 0.45, -ox, -oy, 0) end
-      face(ka, za + lift, fa, za + lift, kb, zb + lift, fb, zb + lift, 0.36, 0.6, 0, 0, 1)
-      local ta, tb = e.z + e.wall + 0.05, g.z + g.wall + 0.05
+      if za - ra.z > 0.03 or zb - rb.z > 0.03 then face({ STONE, 0.4, 0.45, 2 }, ka, ra.z, ka, za + lift, kb, rb.z, kb, zb + lift, -ox, -oy, 0) end
+      face({ STONE, 0.36, 0.6, 2 }, ka, za + lift, fa, za + lift, kb, zb + lift, fb, zb + lift, 0, 0, 1)
+      local ta, tb = e.z + e.tall + RAISE, g.z + g.tall + RAISE
       local oa, ob = e.out + 0.05, g.out + 0.05
-      face(fa, za, fa, ta, fb, zb, fb, tb, -0.24, 0.24, -ox, -oy, 0)                                     -- inner face, with panels
-      face(oa, a.z - 0.9, oa, ta, ob, b.z - 0.9, ob, tb, -0.24, 0.24, ox, oy, 0)                         -- outer face
+      face(look.inner, fa, za, fa, ta, fb, zb, fb, tb, -ox, -oy, 0)
+      if look.foot then -- the outer face in two parts: the wall, and the edge of the deck under it
+        face(look.outer, oa, za - 0.1, oa, ta, ob, zb - 0.1, ob, tb, ox, oy, 0)
+        face(look.foot, oa, a.z - 0.9, oa, za - 0.1, ob, b.z - 0.9, ob, zb - 0.1, ox, oy, 0)
+      else
+        face(look.outer, oa, a.z - 0.9, oa, ta, ob, b.z - 0.9, ob, tb, ox, oy, 0)
+      end
       local ca, cb, da, db = fa - 0.07, fb - 0.07, oa + 0.09, ob + 0.09
-      face(ca, ta, ca, ta + 0.14, cb, tb, cb, tb + 0.14, 0.4, 0.45, -ox, -oy, 0)                        -- the stone on top
-      face(ca, ta + 0.14, da, ta + 0.14, cb, tb + 0.14, db, tb + 0.14, 0.44, 0.6, 0, 0, 1)
-      face(da, ta, da, ta + 0.14, db, tb, db, tb + 0.14, 0.4, 0.45, ox, oy, 0)
-      face(oa, ta, da, ta, ob, tb, db, tb, 0.4, 0.45, 0, 0, -1)
+      face(look.cap, ca, ta, ca, ta + 0.14, cb, tb, cb, tb + 0.14, -ox, -oy, 0)                        -- the stone on top
+      face(look.cap, ca, ta + 0.14, da, ta + 0.14, cb, tb + 0.14, db, tb + 0.14, 0, 0, 1)
+      face(look.cap, da, ta, da, ta + 0.14, db, tb, db, tb + 0.14, ox, oy, 0)
+      face(look.cap, oa, ta, da, ta, ob, tb, db, tb, 0, 0, -1)
       -- a closed end where the wall begins or ends
       for _, c in ipairs({ { a, a.first or a[w[1]].starts, -1, fa, oa, za, ta }, { b, b.last or b[w[1]].ends, 1, fb, ob, zb, tb } }) do
         if c[2] then
@@ -664,27 +732,68 @@ local function deck(a, b, lift, steel)
             { 0.1, 0.3 }, { 0.3, 0.3 }, { 0.3, 0.7 }, { 0.1, 0.7 }, c[1].tx * c[3], c[1].ty * c[3], 0)
         end
       end
-      -- the handrail
-      local ma, mb = (fa + oa) / 2 * way, (fb + ob) / 2 * way
-      for _, h in ipairs({ 0.2, 0.42 }) do
-        beam(steel, at(a, ma, ta + 0.14 + h), at(b, mb, tb + 0.14 + h), h > 0.3 and 0.1 or 0.05, h > 0.3 and 0.07 or 0.05, PLAIN)
-      end
-      local first = ceil(a.s / 2)
-      for k = first, ceil(b.s / 2) - 1 do
-        local t = (k * 2 - a.s) / (b.s - a.s)
-        local x, y = blend(a.x + a.nx * ma, b.x + b.nx * mb, t), blend(a.y + a.ny * ma, b.y + b.ny * mb, t)
-        local z = blend(ta, tb, t) + 0.14
-        hull(steel, ring({ x = x, y = y, nx = a.nx, ny = a.ny, tx = a.tx, ty = a.ty }, 0, 0, z, 0.06, 0.06),
-          ring({ x = x, y = y, nx = a.nx, ny = a.ny, tx = a.tx, ty = a.ty }, 0, 0, z + 0.4, 0.06, 0.06), PLAIN)
+      if look.rail then
+        local ma, mb = (fa + oa) / 2, (fb + ob) / 2
+        rails[look.rail](a, b, look, function(k, off, up)
+          if k == 1 then return at(a, (ma + off) * way, ta + 0.14 + up) end
+          return at(b, (mb + off) * way, tb + 0.14 + up)
+        end, function(s)
+          local t = (s - a.s) / (b.s - a.s)
+          return { x = blend(a.x + a.nx * ma * way, b.x + b.nx * mb * way, t), y = blend(a.y + a.ny * ma * way, b.y + b.ny * mb * way, t),
+            nx = a.nx, ny = a.ny, tx = a.tx, ty = a.ty }, blend(ta, tb, t) + 0.14, way
+        end)
       end
     end
   end
 end
 
+-- Things that stand on the walls or beside them. f = a frame, w = one of SIDES ---------------------
+
+-- Middle and top of the new wall
+local function onWall(e) return (e.edge + e.out) / 2, e.z + e.tall + RAISE + 0.14 end
+
+-- A bunch of flowers. kind: 1 red and pink, 2 violet and yellow. It is flat pictures through one middle, each with two sides.
+local function bloom(x, y, z, r, kind, turn)
+  local p = part(BLOOM)
+  local u0, u1 = (kind - 1) / 2 + 0.002, kind / 2 - 0.002
+  for k = 0, 2 do
+    local a = (turn or 0) + k * pi / 3
+    local dx, dy = cos(a) * r, sin(a) * r
+    for _, way in ipairs({ -1, 1 }) do
+      quad(p, { x - dx, y - dy, z - r }, { x + dx, y + dy, z - r }, { x + dx, y + dy, z + r }, { x - dx, y - dy, z + r },
+        { u0, 0 }, { u1, 0 }, { u1, 1 }, { u0, 1 }, -dy * way, dx * way, 0)
+      p.normals[#p.normals] = { x = 0, y = 0, z = 1 } -- as bright as the top, whichever way it turns
+    end
+  end
+  for _, way in ipairs({ -1, 1 }) do
+    quad(p, { x - r, y - r, z }, { x + r, y - r, z }, { x + r, y + r, z }, { x - r, y + r, z }, { u0, 0 }, { u1, 0 }, { u1, 1 }, { u0, 1 }, 0, 0, way)
+  end
+end
+
+-- A flag in the wind on a pole. which: 1 red and white, 2 chequered, 3 yellow and black, 4 blue and white
+local function flag(f, off, along, z, tall, which, wide, high)
+  local p, u0 = part(RACE), (which - 1) / 4 + 0.004
+  local r = tall > 4 and 0.055 or 0.035
+  tube(part(IRON), { point(f, off, along, z), point(f, off, along, z + tall) }, { r, r * 0.6 }, 5, f.nx, f.ny)
+  local function edge(k)
+    local t = k / 4
+    return point(f, off + 0.16 * wide * sin(t * 5 + which) * t, along + 0.03 + wide * t, 0), z + tall - 0.04 - 0.1 * high * t, u0 + t * 0.242
+  end
+  for k = 1, 4 do
+    local a, za, ua = edge(k - 1)
+    local b, zb, ub = edge(k)
+    for _, way in ipairs({ -1, 1 }) do
+      quad(p, { a[1], a[2], za - high }, { b[1], b[2], zb - high }, { b[1], b[2], zb }, { a[1], a[2], za }, { ua, 0.378 }, { ub, 0.378 }, { ub, 0.497 }, { ua, 0.497 },
+        f.nx * way, f.ny * way, 0)
+    end
+  end
+end
+
 -- A lantern on a curved arm. It hangs over the road.
-local function lamp(f, w, steel)
-  local e, way = f[w[1]], w[2]
-  local off, z = (e.edge + e.out) / 2, e.z + e.wall + 0.19
+local posts = {}
+function posts.arm(f, w, steel)
+  local way, off, z = w[2], onWall(f[w[1]])
+  steel = part(steel)
   box(steel, f, off * way, 0, z, z + 0.5, 0.34, 0.34, PLAIN, 2, 0.24, 0.24)
   local points, r = { point(f, off * way, 0, z + 0.4), point(f, off * way, 0, z + 4.4) }, { 0.085, 0.06 }
   for k = 1, 5 do
@@ -698,6 +807,58 @@ local function lamp(f, w, steel)
   box(part(GLASS), f, x, 0, top - 0.52, top - 0.12, 0.22, 0.22, { 0.5, 0.5 }, 1, 0.38, 0.38)
   local p = point(f, x, 0, top - 0.6)
   lamps[#lamps + 1] = p
+end
+
+-- Three strong lamps on a tall mast at a race track
+function posts.flood(f, w, steel)
+  local way, off, z = w[2], onWall(f[w[1]])
+  local iron, glass = part(IRON), part(GLASS)
+  box(iron, f, off * way, 0, z, z + 0.4, 0.36, 0.36, PLAIN, 2, 0.24, 0.24)
+  tube(iron, { point(f, off * way, 0, z + 0.3), point(f, off * way, 0, z + 7), point(f, (off - 0.5) * way, 0, z + 7.9) }, { 0.11, 0.08, 0.07 }, 6, f.tx, f.ty)
+  beam(iron, point(f, (off - 0.5) * way, -1.15, z + 7.9), point(f, (off - 0.5) * way, 1.15, z + 7.9), 0.1, 0.1, PLAIN, 3)
+  for k = -1, 1 do -- each looks down on the road
+    local a, b = point(f, (off - 0.4) * way, k * 0.8, z + 8.05), point(f, (off - 0.68) * way, k * 0.8, z + 7.72)
+    beam(iron, a, b, 0.62, 0.5, PLAIN, 3)
+    beam(glass, b, point(f, (off - 0.72) * way, k * 0.8, z + 7.675), 0.5, 0.4, { 0.5, 0.5 }, 3)
+  end
+  lamps[#lamps + 1] = point(f, (off - 1) * way, 0, z + 7.5)
+end
+
+-- A slim mast that ends in a flat lamp
+function posts.slim(f, w, steel)
+  local way, off, z = w[2], onWall(f[w[1]])
+  local p = part(steel)
+  local points, r = { point(f, off * way, 0, z - 0.1), point(f, off * way, 0, z + 5.6) }, { 0.12, 0.07 }
+  for k = 1, 4 do
+    local a = pi / 2 * k / 4
+    points[#points + 1] = point(f, (off - 0.9 * (1 - cos(a))) * way, 0, z + 5.6 + 0.9 * sin(a))
+    r[#r + 1] = 0.06
+  end
+  tube(p, points, r, 6, f.tx, f.ty)
+  local top = z + 6.5
+  beam(p, point(f, (off - 0.8) * way, 0, top), point(f, (off - 2.3) * way, 0, top + 0.05), 0.3, 0.09, PLAIN, 3)
+  beam(part(GLASS), point(f, (off - 1.2) * way, 0, top - 0.05), point(f, (off - 2.2) * way, 0, top - 0.015), 0.2, 0.05, { 0.5, 0.5 }, 3)
+  lamps[#lamps + 1] = point(f, (off - 1.7) * way, 0, top - 0.2)
+end
+
+-- An old street lantern with two baskets of flowers
+function posts.lantern(f, w, steel)
+  local way, off, z = w[2], onWall(f[w[1]])
+  local iron, x = part(IRON), off * way
+  z = z + 0.28 -- it stands on a post of the wall
+  tube(iron, { point(f, x, 0, z), point(f, x, 0, z + 0.12), point(f, x, 0, z + 0.3), point(f, x, 0, z + 0.7), point(f, x, 0, z + 0.78), point(f, x, 0, z + 3.3) },
+    { 0.2, 0.17, 0.09, 0.075, 0.1, 0.05 }, 8, f.nx, f.ny)
+  beam(iron, point(f, x, -0.75, z + 2.65), point(f, x, 0.75, z + 2.65), 0.045, 0.045, PLAIN, 3)
+  for _, d in ipairs({ -0.68, 0.68 }) do
+    local q = point(f, x, d, z + 2.1)
+    beam(iron, q, point(f, x, d, z + 2.65), 0.02, 0.02, PLAIN)
+    bloom(q[1], q[2], q[3], 0.42, d < 0 and 1 or 2, f.s)
+  end
+  box(iron, f, x, 0, z + 3.3, z + 3.36, 0.26, 0.26, PLAIN, 3)
+  box(part(GLASS), f, x, 0, z + 3.36, z + 3.86, 0.22, 0.22, { 0.5, 0.5 }, 0, 0.42, 0.42)
+  box(iron, f, x, 0, z + 3.86, z + 4.12, 0.54, 0.54, PLAIN, 1, 0.1, 0.1)
+  box(iron, f, x, 0, z + 4.12, z + 4.3, 0.05, 0.05, PLAIN, 2)
+  lamps[#lamps + 1] = point(f, x - 0.5 * way, 0, z + 3.2)
 end
 
 -- The stone post at each corner of the bridge, where the cables end
@@ -793,21 +954,22 @@ local function tower(f, high, steel)
   emit()
 end
 
--- Where the towers stand: evenly, but not with a leg on a road that runs under the bridge
-local function placeTowers(b)
-  if b.length < 90 then return {} end
-  local n = max(1, floor(b.length / 170 + 0.5))
+-- Frames near the places `spots`, metres from the start, but not with a leg on a road that runs under the bridge.
+-- f.free: nothing is in the way there
+local TRIES = { 0, 8, -8, 16, -16, 24, -24 }
+local function place(b, spots, tries)
   local out = {}
-  local tries = { 0, 8, -8, 16, -16, 24, -24 }
-  for i = 1, n do out[i] = { s = (i - 0.5) * b.length / n, spots = {} } end
-  for _, t in ipairs(out) do
-    for k, d in ipairs(tries) do
+  for i, s in ipairs(spots) do
+    local t = { s = s, spots = {} }
+    for k, d in ipairs(tries or TRIES) do
       local f = frameAt(b.list, max(10, min(b.length - 10, t.s + d)))
       -- a leg must not stand in a rock wall beside the deck either
       local bad = (f.left.ground > f.z + 1 and 1 or 0) + (f.right.ground > f.z + 1 and 1 or 0)
       t.spots[k] = { f = f, bad = bad, l = point(f, f.left.plane, 0, 0), r = point(f, -f.right.plane, 0, 0) }
     end
+    out[i] = t
   end
+  if #out == 0 then return out end
   for _, road in ipairs(util.objectsOf('DecalRoad')) do
     if (tonumber(util.field(road, 'drivability')) or 0) > 0 then
       util.walkRoad(road, 4, function(x, y, half)
@@ -825,11 +987,423 @@ local function placeTowers(b)
     local best = t.spots[1]
     for _, p in ipairs(t.spots) do if p.bad < best.bad then best = p end end
     out[i] = best.f
+    best.f.free = best.bad == 0
   end
   return out
 end
 
-local function build(b, material)
+-- `n` places, each in the middle of its share of the bridge, or n - 1 between the shares
+local function shares(b, n, between)
+  local out = {}
+  for i = 1, between and n - 1 or n do out[i] = (between and i or i - 0.5) * b.length / n end
+  return out
+end
+
+-- From one hanger to the next -------------------------------------------------------------------------
+-- f and g are the frames at both, k counts them from 0 and c holds what the design prepared, see DESIGNS
+
+-- The floor beam, the walkway outside the wall and the girder at its edge
+local function on(q, w, off, z) return point(q, off * w[2], 0, q.flat + z) end
+local function ledge(f, g, w, steel)
+  local e, h = f[w[1]], g[w[1]]
+  beam(steel, on(f, w, e.out - 0.2, -0.45), on(f, w, e.plane + 0.2, -0.45), 0.35, 0.4, PLAIN, 3)
+  local a, c = max(e.out + 0.06, e.plane - 1.5), max(h.out + 0.06, h.plane - 1.5)
+  for _, z in ipairs({ -0.2, -0.26 }) do
+    quad(steel, on(f, w, a, z), on(f, w, e.plane, z), on(g, w, h.plane, z), on(g, w, c, z), PLAIN, PLAIN, PLAIN, PLAIN, 0, 0, z == -0.2 and 1 or -1)
+  end
+  beam(steel, on(f, w, e.plane, -0.2), on(g, w, h.plane, -0.2), 0.36, 0.42)
+end
+
+-- A small lamp that only glows
+local function bulb(q, size)
+  box(part(GLASS), { x = q[1], y = q[2], nx = 1, ny = 0, tx = 0, ty = 1 }, 0, 0, q[3] - size, q[3], size, size, { 0.5, 0.5 }, 3)
+end
+
+-- 1: the red suspension bridge ------------------------------------------------------------------------
+
+local CABLE = 2.6 -- metres of the cables above the deck at their lowest
+
+local function cables(b)
+  if b.length < 90 then return {} end
+  local n = max(1, floor(b.length / 170 + 0.5))
+  local towers = place(b, shares(b, n))
+  local high = max(16, min(44, b.length / n * 0.18))
+  -- height of the cables above the deck: lowest at both ends and half way between two towers
+  local function sag(s)
+    for i, t in ipairs(towers) do
+      local before = i == 1 and 0 or (towers[i - 1].s + t.s) / 2
+      local after = i == #towers and b.length or (towers[i + 1].s + t.s) / 2
+      if s >= before - 0.01 and s <= after + 0.01 then
+        local u = s < t.s and (t.s - s) / (t.s - before) or (s - t.s) / (after - t.s)
+        return CABLE + (high - CABLE) * (1 - min(1, u)) ^ 2
+      end
+    end
+    return CABLE
+  end
+  return { towers = towers, high = high, sag = sag, next = 1, keep = towers }
+end
+
+local function hang(b, c, k, n, f, g, look)
+  if not c.towers then return end
+  local steel, sag = part(look.steel), c.sag
+  for _, w in ipairs(SIDES) do
+    local e, h = f[w[1]], g[w[1]]
+    -- the cable, in three pieces from hanger to hanger
+    local points, cut = {}, { f.s }
+    for j = 1, 3 do cut[#cut + 1] = blend(f.s, g.s, j / 3) end
+    for _, t in ipairs(c.towers) do if t.s > f.s + 0.05 and t.s < g.s - 0.05 then cut[#cut + 1] = t.s end end
+    table.sort(cut)
+    for _, s in ipairs(cut) do
+      local t = (s - f.s) / (g.s - f.s)
+      local p, q = on(f, w, e.plane, 0), on(g, w, h.plane, 0)
+      points[#points + 1] = { blend(p[1], q[1], t), blend(p[2], q[2], t), blend(p[3], q[3], t) + sag(s) }
+    end
+    tube(steel, points, 0.21, 8, f.nx, f.ny)
+    ledge(f, g, w, steel)
+    if k > 0 then
+      beam(steel, on(f, w, e.plane, -0.2), on(f, w, e.plane, sag(f.s)), 0.09, 0.09, PLAIN) -- the hanger
+      bulb(on(f, w, e.plane, sag(f.s) + 0.42), 0.2)
+    end
+    -- the truss, where there is room for it
+    if f.flat - e.ground > 1.2 or g.flat - h.ground > 1.2 then
+      beam(steel, on(f, w, e.plane, -TRUSS), on(g, w, h.plane, -TRUSS), 0.36, 0.42)
+      beam(steel, on(f, w, e.plane, -TRUSS), on(f, w, e.plane, -0.3), 0.26, 0.26, PLAIN)
+      local up = k % 2 == 0
+      beam(steel, on(f, w, e.plane, up and -TRUSS or -0.3), on(g, w, h.plane, up and -0.3 or -TRUSS), 0.24, 0.3, PLAIN)
+    end
+    if k == 0 then pylon(frameAt(b.list, 0.8), w, CABLE) end
+    if k == n - 1 then pylon(frameAt(b.list, b.length - 0.8), w, CABLE) end
+    if k == 1 or k == n - 1 then flag(f, e.plane * w[2], 0, f.flat - 0.2, 8.5, w[2] == 1 and 1 or 4, 2.4, 1.5) end
+  end
+  emit()
+  while c.towers[c.next] and c.towers[c.next].s < g.s do
+    tower(c.towers[c.next], c.high + 0.3, part(look.steel))
+    c.next = c.next + 1
+  end
+end
+
+-- 2: the race track -----------------------------------------------------------------------------------
+
+local GATE = 6.4 -- metres between the road and a gate over it
+
+-- A gate over the road. start: a chequered board with the lamps of the start and flags on top, else a board of lights with arrows
+local function gate(f, start, look)
+  local red, iron = part(look.steel), part(IRON)
+  local l, r = f.left.plane - 0.4, -f.right.plane + 0.4
+  local z, tall = f.flat + GATE, start and 1.7 or 1.3
+  for _, w in ipairs(SIDES) do
+    local e = f[w[1]]
+    local off = (e.plane - 0.4) * w[2]
+    beam(red, on(f, w, e.out - 0.2, -0.5), on(f, w, e.plane + 0.1, -0.5), 1.1, 0.5, PLAIN, 3)
+    box(red, f, off, 0, f.flat - 0.75, f.flat + 0.05, 1, 1.3, PLAIN, 3)
+    box(red, f, off, 0, f.flat + 0.05, z + tall + 0.1, 0.62, 0.8)
+    for _, way in ipairs({ -1, 1 }) do -- a corner between the leg and the board
+      beam(red, point(f, off, way * 0.28, z - 1.4), point(f, off - 1.4 * w[2], way * 0.28, z), 0.12, 0.16, PLAIN)
+    end
+  end
+  local wide = l - r
+  for _, h in ipairs({ -0.1, tall + 0.1 }) do beam(red, point(f, l + 0.3, 0, z + h), point(f, r - 0.3, 0, z + h), 0.95, 0.24, PLAIN, 3) end
+  if start then
+    local u = wide / tall / 4
+    for _, way in ipairs({ -1, 1 }) do
+      quad(part(RACE), point(f, l, way * 0.4, z), point(f, r, way * 0.4, z), point(f, r, way * 0.4, z + tall), point(f, l, way * 0.4, z + tall),
+        { 0, 0.127 }, { u, 0.127 }, { u, 0.248 }, { 0, 0.248 }, f.tx * way, f.ty * way, 0)
+    end
+    for k = -2, 2 do -- the lamps of the start
+      local off = (l + r) / 2 + k * 0.75
+      box(iron, f, off, 0, z - 1.15, z - 0.2, 0.55, 0.4, PLAIN, 1)
+      for _, h in ipairs({ 0.62, 1.02 }) do box(part(BEACON), f, off, 0, z - h - 0.13, z - h + 0.13, 0.26, 0.52, { 0.5, 0.5 }, 3) end
+    end
+    local flags = max(2, floor(wide / 2.6))
+    for k = 0, flags - 1 do flag(f, r + 0.4 + (wide - 0.8) * k / (flags - 1), 0, z + tall + 0.2, 2.2, k % 4 + 1, 1.5, 0.95) end
+  else
+    -- square tiles, each with one arrow that points straight on
+    local n = max(1, floor(wide / tall))
+    local size = wide / n
+    for k = 0, n - 1 do
+      local a, c = r + k * size, r + (k + 1) * size
+      for _, way in ipairs({ -1, 1 }) do
+        quad(part(BOARD), point(f, a, way * 0.4, z), point(f, c, way * 0.4, z), point(f, c, way * 0.4, z + tall), point(f, a, way * 0.4, z + tall),
+          { 0.2, 0.25 }, { 0.2, 0.375 }, { 0.45, 0.375 }, { 0.45, 0.25 }, f.tx * way, f.ty * way, 0)
+      end
+    end
+  end
+end
+
+local function gates(b)
+  local n = max(1, floor(b.length / 85 + 0.5))
+  local at = shares(b, n)
+  local out = { count = #at, at = {}, keep = {} }
+  for i, s in ipairs(at) do
+    -- the first over the road is where the race starts, or the one in the middle of a short bridge
+    out.keep[i] = frameAt(b.list, s)
+    out.at[i] = { s = s, start = i == 1 or i == n }
+  end
+  out.next = 1
+  return out
+end
+
+local function race(b, c, k, n, f, g, look)
+  for _, w in ipairs(SIDES) do
+    local e = f[w[1]]
+    if e.tall > 0 and k % 2 == 1 then -- flags along the fence, each side with its own colours
+      local off, z = onWall(e)
+      flag(f, (off + 0.2) * w[2], 0, z - 0.1, 4.6, (floor(k / 2) + (w[2] == 1 and 0 or 2)) % 4 + 1, 1.5, 0.95)
+    end
+  end
+  local p = c.at[c.next]
+  if p and p.s < g.s then
+    emit()
+    gate(frameAt(b.list, p.s), p.start, look)
+    c.next = c.next + 1
+  end
+end
+
+-- 3: the white arches ---------------------------------------------------------------------------------
+
+local LEAN = 0.13 -- the arches lean over the road, metres for each metre of height
+
+local function arches(b)
+  if b.length < 36 then return {} end
+  local n = max(1, floor(b.length / 130 + 0.4))
+  local feet = place(b, shares(b, n, true))
+  local cut = { 0 }
+  for _, f in ipairs(feet) do cut[#cut + 1] = f.s end
+  cut[#cut + 1] = b.length
+  -- height of the arch over the deck, negative at its feet
+  local function rise(s)
+    for i = 2, #cut do
+      if s <= cut[i] or i == #cut then
+        local w = cut[i] - cut[i - 1]
+        local t = max(0, min(1, (s - cut[i - 1]) / w))
+        return -0.7 + (max(7, min(32, w * 0.21)) + 0.7) * 4 * t * (1 - t), i
+      end
+    end
+  end
+  return { feet = feet, cut = cut, rise = rise, next = 1, count = n, keep = {} }
+end
+
+-- What an arch stands on
+local function foot(b, f, down)
+  local stone = part(STONE)
+  for _, w in ipairs(SIDES) do
+    local e, z = f[w[1]], f.flat
+    local off = e.plane * w[2]
+    box(stone, f, off, 0, z - 1.7, z - 0.1, 1.5, 3.4, SMOOTH, 3, 1.5, 2.6)
+    beam(stone, on(f, w, e.out - 0.3, -1), on(f, w, e.plane, -1), 2, 1.2, SMOOTH)
+    if down and z - e.ground < 90 then box(stone, f, off, 0, min(e.ground, z - 2) - 2, z - 1.7, 1.9, 3.6, SMOOTH, 0, 1.2, 2) end
+  end
+  if down and min(f.flat - f.left.ground, f.flat - f.right.ground) > 7 then
+    beam(stone, point(f, f.left.plane, 0, f.flat - 2.6), point(f, -f.right.plane, 0, f.flat - 2.6), 1.6, 1.4, SMOOTH)
+  end
+end
+
+local function trough(f, w, kind)
+  local e = f[w[1]]
+  local _, z = onWall(e)
+  local x = e.out + 0.34
+  box(part(WHITE), f, x * w[2], 0, z - 0.42, z - 0.1, 0.3, 1.9, PLAIN, 3, 0.4, 2)
+  for k = -1, 1 do
+    local q = point(f, x * w[2], k * 0.62, z + 0.12)
+    bloom(q[1], q[2], q[3], 0.44, k == 0 and 3 - kind or kind, f.s + k)
+  end
+end
+
+local function arch(b, c, k, n, f, g, look)
+  local steel = part(look.steel)
+  for _, w in ipairs(SIDES) do ledge(f, g, w, steel) end
+  if k % 2 == 1 then
+    for _, w in ipairs(SIDES) do if f[w[1]].tall > 0 then trough(f, w, k % 4 == 1 and 1 or 2) end end
+  end
+  if not c.rise then return end
+  local function top(w, s)
+    local q = frameAt(b.list, max(0, min(b.length, s)))
+    local h = c.rise(s)
+    return point(q, (q[w[1]].plane - LEAN * max(0, h)) * w[2], 0, q.flat + h), h
+  end
+  for _, w in ipairs(SIDES) do
+    -- the rib, thick at the feet. Where two arches meet it is cut in two.
+    local cut = { f.s }
+    for j = 1, 3 do cut[#cut + 1] = blend(f.s, g.s, j / 3) end
+    for i = 2, #c.cut - 1 do if c.cut[i] > f.s + 0.05 and c.cut[i] < g.s - 0.05 then cut[#cut + 1] = c.cut[i] end end
+    table.sort(cut)
+    for j = 2, #cut do
+      local s0, s1 = cut[j - 1], cut[j]
+      local _, i = c.rise((s0 + s1) / 2)
+      local lo, hi = c.cut[i - 1], c.cut[i]
+      local points, r = { top(w, s0), nil }, {}
+      points = { points[1], (top(w, s1)) }
+      -- neighbours on the same arch give both ends the direction of the curve
+      if s0 - 1 > lo then points.before = top(w, s0 - 1) end
+      if s1 + 1 < hi then points.after = top(w, s1 + 1) end
+      for q, s in ipairs({ s0, s1 }) do r[q] = 0.36 + 0.26 * abs(2 * (s - lo) / (hi - lo) - 1) ^ 2 end
+      tube(steel, points, r, 10, f.nx, f.ny)
+    end
+    if k > 0 then
+      -- the hangers cross each other like a net
+      local here, i = select(2, top(w, f.s)), select(2, c.rise(f.s))
+      for _, d in ipairs({ -5, 5 }) do
+        local q, h = top(w, f.s + d)
+        if h > 1.5 and select(2, c.rise(f.s + d)) == i then beam(steel, on(f, w, f[w[1]].plane, -0.1), q, 0.07, 0.07, PLAIN) end
+      end
+      if here > 0.5 then -- lights along the inner side
+        local q = top(w, f.s)
+        bulb({ q[1] - f.nx * w[2] * 0.5, q[2] - f.ny * w[2] * 0.5, q[3] + 0.08 }, 0.17)
+      end
+    end
+  end
+  emit()
+  steel = part(look.steel)
+  if k > 0 and k % 2 == 0 then
+    local p, h = top(SIDES[1], f.s)
+    if h > 8.5 then tube(steel, { p, (top(SIDES[2], f.s)) }, 0.2, 8, f.tx, f.ty) end
+  end
+  if k == 0 then foot(b, frameAt(b.list, 0.2), false) end
+  if k == n - 1 then foot(b, frameAt(b.list, b.length - 0.2), false) end
+  local p = c.feet[c.next]
+  if p and p.s < g.s then
+    foot(b, p, p.free)
+    c.next = c.next + 1
+  end
+end
+
+-- 4: the old bridge of stone --------------------------------------------------------------------------
+
+local PIER, ARCH = 2.4, 12 -- metres along the bridge, and pieces of one arch
+
+-- A round thing from its outline: { radius, height } from below
+local function turned(p, f, off, z, outline, sides, uv)
+  local points, r = {}, {}
+  for i, o in ipairs(outline) do points[i], r[i] = point(f, off, 0, z + o[2]), o[1] end
+  tube(p, points, r, sides, f.nx, f.ny, uv)
+end
+
+local URN = { { 0.17, 0 }, { 0.13, 0.08 }, { 0.09, 0.2 }, { 0.26, 0.34 }, { 0.34, 0.5 }, { 0.33, 0.66 }, { 0.4, 0.72 }, { 0.3, 0.74 } }
+local BALL = { { 0.12, 0 }, { 0.1, 0.07 }, { 0.2, 0.13 }, { 0.26, 0.22 }, { 0.28, 0.33 }, { 0.26, 0.44 }, { 0.17, 0.55 }, { 0.02, 0.6 } }
+
+local function town(b, c, k, n, f, g, look)
+  for _, w in ipairs(SIDES) do
+    local e, way = f[w[1]], w[2]
+    if e.tall > 0 then
+      local _, z = onWall(e)
+      -- flat with the wall on the side of the road, a car that slides along it must not get caught
+      local stone, wide, off = part(STONE), e.out - e.edge + 0.35, (e.out + e.edge + 0.15) / 2
+      -- a post in the balustrade
+      box(stone, f, off * way, 0, e.z - 0.05, z + 0.12, wide, 0.62, SMOOTH)
+      box(stone, f, off * way, 0, z + 0.12, z + 0.28, wide + 0.1, 0.8, SMOOTH, 3)
+      if k > 0 and k % LAMP_EVERY == 0 then
+        turned(stone, f, off * way, z + 0.28, URN, 10, SMOOTH)
+        local q = point(f, off * way, 0, z + 1.2)
+        bloom(q[1], q[2], q[3], 0.52, k % (2 * LAMP_EVERY) == 0 and 1 or 2, f.s)
+      elseif k % LAMP_EVERY ~= 2 and k > 0 then
+        turned(stone, f, off * way, z + 0.28, BALL, 10, SMOOTH)
+      end
+    end
+    if k == 0 then pylon(frameAt(b.list, 0.8), w, 2.4, true) end
+    if k == n - 1 then pylon(frameAt(b.list, b.length - 0.8), w, 2.4, true) end
+  end
+end
+
+-- Arches of stone under the bridge, from pier to pier. They hide what the old one stands on.
+local function arcade(b)
+  local n = max(1, floor(b.length / max(15, min(26, b.height * 0.8)) + 0.5))
+  local piers = place(b, shares(b, n, true), { 0, 3, -3, 6, -6 })
+  local cut = { { s = 0, f = frameAt(b.list, 0) } }
+  for _, f in ipairs(piers) do cut[#cut + 1] = { s = f.s, f = f, pier = true } end
+  cut[#cut + 1] = { s = b.length, f = frameAt(b.list, b.length) }
+  local out = 0.12 -- metres outside the wall
+  local function low(f) return max(f.left.ground, f.right.ground) end
+  local count = 0
+  for i = 1, #cut - 1 do
+    local p, q = cut[i], cut[i + 1]
+    local s0, s1 = p.s + (p.pier and PIER / 2 or 0), q.s - (q.pier and PIER / 2 or 0)
+    local mid = frameAt(b.list, (s0 + s1) / 2)
+    local depth = mid.flat - low(mid)
+    if i == 1 or floor(q.s / CHUNK) ~= floor(p.s / CHUNK) then
+      emit(true)
+      origin = { mid.x, mid.y, mid.z }
+    end
+    local open = depth > 1.7 and s1 - s0 > 4
+    local crown = min(1.5, depth * 0.4)
+    local rise = open and min((s1 - s0) / 2, max(depth * 0.35, depth - crown - 5)) or 0
+    local edges = {}
+    for k = 0, ARCH do
+      local a = pi * k / ARCH
+      local f = frameAt(b.list, blend(s0, s1, (1 - cos(a)) / 2))
+      edges[k] = { f = f, z = open and f.flat - crown - rise * (1 - sin(a)) or nil }
+    end
+    for k = 1, ARCH do
+      local a, c = edges[k - 1], edges[k]
+      local f, g = a.f, c.f
+      for _, w in ipairs(SIDES) do
+        local e, h, way = f[w[1]], g[w[1]], w[2]
+        local ox, oy = f.nx * way, f.ny * way
+        local za, zc = a.z or e.ground - 1.5, c.z or h.ground - 1.5
+        local ta, tc = f.flat - 0.5, g.flat - 0.5
+        local function at(fr, side, more, z) return point(fr, (side.out + out + more) * way, 0, z) end
+        if za < ta or zc < tc then
+          quad(part(BLOCK), at(f, e, 0, min(za, ta)), at(g, h, 0, min(zc, tc)), at(g, h, 0, tc), at(f, e, 0, ta),
+            { f.s / 4, min(za, ta) / 4 }, { g.s / 4, min(zc, tc) / 4 }, { g.s / 4, tc / 4 }, { f.s / 4, ta / 4 }, ox, oy, 0)
+        end
+        if open then -- a ring of pale stones round the opening
+          local r0, r1 = min(ta, a.z + 0.55), min(tc, c.z + 0.55)
+          quad(part(STONE), at(f, e, 0.1, a.z - 0.03), at(g, h, 0.1, c.z - 0.03), at(g, h, 0.1, r1), at(f, e, 0.1, r0), SMOOTH, SMOOTH, SMOOTH, SMOOTH, ox, oy, 0)
+          quad(part(STONE), at(f, e, 0.1, r0), at(g, h, 0.1, r1), at(g, h, 0, r1), at(f, e, 0, r0), SMOOTH, SMOOTH, SMOOTH, SMOOTH, 0, 0, 1)
+        end
+        beam(part(STONE), at(f, e, 0.05, ta - 0.05), at(g, h, 0.05, tc - 0.05), 0.42, 0.34, SMOOTH)
+      end
+      if open then
+        local function at(fr, side, way, z) return point(fr, (side.out + out + 0.1) * way, 0, z) end
+        local wide = (f.left.out + f.right.out) / 4
+        quad(part(BLOCK), at(f, f.left, 1, a.z), at(f, f.right, -1, a.z), at(g, g.right, -1, c.z), at(g, g.left, 1, c.z),
+          { 0, f.s / 4 }, { wide, f.s / 4 }, { wide, g.s / 4 }, { 0, g.s / 4 }, 0, 0, -1)
+      end
+    end
+    if open then
+      count = count + 1
+      for _, w in ipairs(SIDES) do -- the stone in the middle of the ring
+        local x = (mid[w[1]].out + out + 0.1) * w[2]
+        box(part(STONE), mid, x, 0, mid.flat - crown - 0.12, mid.flat - crown + 0.75, 0.3, 0.55, SMOOTH, 3, 0.34, 0.8)
+      end
+    end
+    q.z = min(q.z or huge, open and q.f.flat - crown - rise or q.f.flat - 0.5)
+    p.z = min(p.z or huge, open and p.f.flat - crown - rise or p.f.flat - 0.5)
+    if p.pier then
+      local f = p.f
+      local l, r = f.left.out + out + 0.3, f.right.out + out + 0.3
+      local off, wide = (l - r) / 2, l + r
+      local ground = min(f.left.ground, f.right.ground) - 2
+      box(part(BLOCK), f, off, 0, p.z, f.flat - 0.6, wide - 0.2, PIER + 0.1)
+      box(part(STONE), f, off, 0, p.z - 0.35, p.z + 0.05, wide + 0.5, PIER + 0.8, SMOOTH, 3)
+      if f.free and ground < p.z - 0.4 then
+        local more = 1 + 0.018 * (p.z - ground)
+        box(part(BLOCK), f, off, 0, ground, p.z - 0.3, wide * more, PIER * more, nil, 0, wide, PIER)
+      else -- a road runs here: the arches end in the air, on a bracket
+        box(part(STONE), f, off, 0, p.z - 1.3, p.z - 0.35, wide - 1, PIER * 0.3, SMOOTH, 1, wide, PIER)
+      end
+    end
+    emit()
+  end
+  emit(true)
+  return count
+end
+
+-- The designs. road: its material. inner, outer, cap, foot: the skins of the walls, see `face` in deck(). rail: what runs on top of them.
+-- wall: metres it is high at least. lamp: one of `posts`. begin(b): prepares it, with `keep` = where no lamp may stand. panel: builds from
+-- one hanger to the next. finish(b): after that, gives the number of arches
+local PALE = { STONE, 0.36, 0.6, 2 }
+local DESIGNS = {
+  { road = 'road', steel = RED, rail = 'hand', lamp = 'arm', begin = cables, panel = hang,
+    inner = { STONE, -0.24, 0.24, 2 }, outer = { STONE, -0.24, 0.24, 2 }, cap = { STONE, 0.4, 0.6, 2 } },
+  { road = 'race_road', steel = RED, rail = 'fence', lamp = 'flood', begin = gates, panel = race, wall = 0.95,
+    inner = { RACE, 0.001, 0.124, 4.4 }, outer = { RACE, 0.127, 0.248, 7.6 }, cap = { RED, 0.5, 0.5, 1e9 } },
+  { road = 'lane', steel = WHITE, rail = 'slim', lamp = 'slim', begin = arches, panel = arch,
+    inner = { WHITE, 0.5, 0.5, 1e9 }, outer = { WHITE, 0.5, 0.5, 1e9 }, cap = { WHITE, 0.5, 0.5, 1e9 } },
+  { road = 'street', steel = IRON, lamp = 'lantern', begin = function() return {} end, panel = town, finish = arcade, wall = 0.95,
+    inner = { BALUSTRADE, 0, 1, 2 }, outer = { BALUSTRADE, 0, 1, 2 }, foot = PALE, cap = PALE },
+}
+
+local function build(b, look)
   local list = b.list
   for i, s in ipairs(list) do
     s.first, s.last = i == 1, i == #list
@@ -837,104 +1411,48 @@ local function build(b, material)
       local e = s[w[1]]
       e.starts = e.wall > 0 and i > 1 and list[i - 1][w[1]].wall == 0
       e.ends = e.wall > 0 and i < #list and list[i + 1][w[1]].wall == 0
+      e.tall = e.wall > 0 and max(e.wall, look.wall or 0) or 0
     end
   end
-  local towers = placeTowers(b)
-  local span = b.length / max(1, #towers)
-  local high = max(16, min(44, span * 0.18))
-  local low = 2.6 -- metres of the cables above the deck at their lowest
+  local c = look.begin(b)
   local n = max(2, floor(b.length / 8 + 0.5))
   local panel = b.length / n
-
-  -- height of the cables above the deck: lowest at both ends and half way between two towers
-  local function sag(s)
-    local best
-    for i, t in ipairs(towers) do
-      local before = i == 1 and 0 or (towers[i - 1].s + t.s) / 2
-      local after = i == #towers and b.length or (towers[i + 1].s + t.s) / 2
-      if s >= before - 0.01 and s <= after + 0.01 then
-        local u = s < t.s and (t.s - s) / (t.s - before) or (s - t.s) / (after - t.s)
-        best = low + (high - low) * (1 - min(1, u)) ^ 2
-      end
-    end
-    return best or low
-  end
-
   local frames = {}
   for k = 0, n do frames[k] = frameAt(list, min(b.length, k * panel)) end
-  local i, nextTower = 1, 1
-  local count = 0
+  local i, count = 1, 0
   for k = 0, n - 1 do
     local f, g = frames[k], frames[k + 1]
     if not origin or floor(f.s / CHUNK) ~= floor((f.s - panel) / CHUNK) then
       emit(true)
       origin = { f.x, f.y, f.z }
     end
-    local steel = part(material)
     while i < #list and list[i].s < g.s - 0.001 do
-      deck(list[i], list[i + 1], b.lift, steel)
+      deck(list[i], list[i + 1], b.lift, look)
       i = i + 1
     end
     emit()
-    steel = part(material)
     if k % LAMP_EVERY == 2 then
       local near = false
-      for _, t in ipairs(towers) do near = near or abs(t.s - f.s) < 5 end
+      for _, t in ipairs(c.keep or {}) do near = near or abs(t.s - f.s) < 5 end
       for _, w in ipairs(SIDES) do
-        if not near and f[w[1]].wall > 0 then lamp(f, w, steel) count = count + 1 end
+        if not near and f[w[1]].wall > 0 then posts[look.lamp](f, w, look.steel) count = count + 1 end
       end
     end
-    if #towers > 0 then
-      for _, w in ipairs(SIDES) do
-        local e, h, way = f[w[1]], g[w[1]], w[2]
-        local function on(q, off, z) return point(q, off * way, 0, q.flat + z) end
-        -- the cable, in three pieces from hanger to hanger
-        local points, cut = {}, { f.s }
-        for j = 1, 3 do cut[#cut + 1] = blend(f.s, g.s, j / 3) end
-        for _, t in ipairs(towers) do if t.s > f.s + 0.05 and t.s < g.s - 0.05 then cut[#cut + 1] = t.s end end
-        table.sort(cut)
-        for _, s in ipairs(cut) do
-          local t = (s - f.s) / (g.s - f.s)
-          local p, q = on(f, e.plane, 0), on(g, h.plane, 0)
-          points[#points + 1] = { blend(p[1], q[1], t), blend(p[2], q[2], t), blend(p[3], q[3], t) + sag(s) }
-        end
-        tube(steel, points, 0.21, 8, f.nx, f.ny)
-        -- hanger, floor beam and walkway
-        local top = sag(f.s)
-        if k > 0 then beam(steel, on(f, e.plane, -0.2), on(f, e.plane, top), 0.09, 0.09, PLAIN) end
-        beam(steel, on(f, e.out - 0.2, -0.45), on(f, e.plane + 0.2, -0.45), 0.35, 0.4, PLAIN, 3)
-        local a, c = max(e.out + 0.06, e.plane - 1.5), max(h.out + 0.06, h.plane - 1.5)
-        for _, z in ipairs({ -0.2, -0.26 }) do
-          quad(steel, on(f, a, z), on(f, e.plane, z), on(g, h.plane, z), on(g, c, z), PLAIN, PLAIN, PLAIN, PLAIN, 0, 0, z == -0.2 and 1 or -1)
-        end
-        beam(steel, on(f, e.plane, -0.2), on(g, h.plane, -0.2), 0.36, 0.42)
-        -- the truss, where there is room for it
-        if f.flat - e.ground > 1.2 or g.flat - h.ground > 1.2 then
-          beam(steel, on(f, e.plane, -TRUSS), on(g, h.plane, -TRUSS), 0.36, 0.42)
-          beam(steel, on(f, e.plane, -TRUSS), on(f, e.plane, -0.3), 0.26, 0.26, PLAIN)
-          local up = k % 2 == 0
-          beam(steel, on(f, e.plane, up and -TRUSS or -0.3), on(g, h.plane, up and -0.3 or -TRUSS), 0.24, 0.3, PLAIN)
-        end
-        if k == 0 then pylon(frameAt(list, 0.8), w, low) end
-        if k == n - 1 then pylon(frameAt(list, b.length - 0.8), w, low) end
-      end
-      emit()
-      while towers[nextTower] and towers[nextTower].s < g.s do
-        tower(towers[nextTower], high + 0.3, part(material))
-        nextTower = nextTower + 1
-      end
-    end
+    look.panel(b, c, k, n, f, g, look)
+    emit()
   end
   emit(true)
+  local stones = look.finish and look.finish(b) or 0
   be:reloadCollision() -- the wheels run on the new road, and a tower is solid
-  M.info = { length = floor(b.length + 0.5), height = floor(b.height + 0.5), towers = #towers, lamps = count }
-  log('I', 'endlessSummer', string.format('bridge: %d m long, up to %d m high, %d sections, %d meshes, %d towers, %d lamps, lift %.3f',
-    M.info.length, M.info.height, #list, meshes, #towers, count, b.lift))
+  M.info = { length = floor(b.length + 0.5), height = floor(b.height + 0.5), towers = c.towers and #c.towers or 0,
+    arches = c.rise and c.count or stones, gates = c.at and c.count or 0, lamps = count }
+  log('I', 'endlessSummer', string.format('bridge: %d m long, up to %d m high, %d sections, %d meshes, %d towers, %d arches, %d gates, %d lamps, lift %.3f',
+    M.info.length, M.info.height, #list, meshes, M.info.towers, M.info.arches, M.info.gates, count, b.lift))
 end
 
 -- lamps at night ------------------------------------------------------------------------------
 
-local GLOW = { { GLASS, '1 0.72 0.40', 2500 }, { BEACON, '1 0.06 0.03', 3000 } }
+local GLOW = { { GLASS, '1 0.72 0.40', 2500 }, { BEACON, '1 0.06 0.03', 3000 }, { BOARD, '1 1 1', 900 } } -- the board glows in the colours of its picture
 
 local function glow(on)
   for _, g in ipairs(GLOW) do
@@ -1057,8 +1575,8 @@ function M.isBridge(x, y, z)
   return s ~= nil and hangs(s)
 end
 
--- `at`: { x, y, z } on the bridge. style: a number in STEEL. The work is left to update().
-function M.start(at, style)
+-- `at`: { x, y, z } on the bridge. design: a number in DESIGNS. The work is left to update().
+function M.start(at, design)
   clear()
   M.info, M.problem, M.busy = nil, nil, true
   job = coroutine.create(function()
@@ -1069,7 +1587,7 @@ function M.start(at, style)
       for _ = 1, 10 do coroutine.yield() end -- a look that has just gone may still be in the way of the rays
       known, M.problem = measure(at)
     end
-    if known then build(known, STEEL[style]) end
+    if known then build(known, DESIGNS[design]) end
   end)
 end
 

@@ -377,7 +377,37 @@ function ui_message() end
 VariableRegistry = { get = function(name, default) return name == '$fps::waitForGPU' and 61.4 or default end }
 guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data else lastTracks = data end end }
 function jsonReadFile(p) return files[p] end
-function jsonWriteFile(p, t) local c = {} for k, v in pairs(t) do c[k] = v end files[p] = c end
+local function deep(t) if type(t) ~= 'table' then return t end local c = {} for k, v in pairs(t) do c[k] = deep(v) end return c end
+function jsonWriteFile(p, t) files[p] = deep(t) end
+-- Things placed with the World Editor. A model is 40 m long, 10 m wide and lies along x
+function put(x, y, z, model, f)
+  local o = createObject(f and f.class or 'TSStatic', nil, { shapeName = '/levels/italy/art/shapes/' .. (model or 'bridge_a') .. '.dae' })
+  o.pos, o.turn, o.size, o.parent = vec3(x, y, z), { x = 0, y = 0, z = 0.5, w = 0.866 }, vec3(1, 1.5, 1), f and f.parent
+  o.box = { minExtents = vec3(x - 20, y - 5, z - 2), maxExtents = vec3(x + 20, y + 5, z + 1) }
+  return o
+end
+function O:getClassName() return self.class end
+function O:getRotation() return self.turn end
+function O:getScale() return self.size end
+function O:setName(n) self.name = n end
+function O:setPosRot(x, y, z, a, b, c, d)
+  self.pos, self.turn = vec3(x, y, z), { x = a, y = b, z = c, w = d }
+  self.box = { minExtents = vec3(x - 20, y - 5, z - 2), maxExtents = vec3(x + 20, y + 5, z + 1) }
+end
+function O:serialize() return jsonEncode({ class = self.class, name = self.title, persistentId = 'p' .. self.id, shapeName = self.f.shapeName, filename = self.f.filename,
+  position = { self.pos.x, self.pos.y, self.pos.z }, turn = self.turn, size = { x = self.size.x, y = self.size.y, z = self.size.z } }) end
+function quat(q) return q end
+Sim.getUniqueName = function(name) return name .. '_1' end
+Sim.deserializeObjectFromText = function(text)
+  if deaf then return 0 end
+  local t = jsonDecode(text)
+  assert(not t.name and not t.persistentId)
+  local o = put(t.position[1], t.position[2], t.position[3])
+  o.class, o.f, o.turn, o.size = t.class, { shapeName = t.shapeName, filename = t.filename }, t.turn, vec3(t.size.x, t.size.y, t.size.z)
+  return o.id
+end
+Prefab = { getPrefabByChild = function(o) return o.parent end }
+function placedNow() local out = {} for id = 1, nextId do local o = objects[id] if o and o.box and (o.f.shapeName or o.f.filename) and o.turn then out[#out + 1] = o end end return out end
 sky = { cloud = 0.6, fog = 0.0002, time = 0.1, cirrus = 0 }
 core_environment = {
   getCloudCover = function() return sky.cloud, 'CloudLayer' end, -- newer versions return more than the value
@@ -572,6 +602,12 @@ class ModTest(unittest.TestCase):
         g = self.lua.globals()
         g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith(('/art/endlessSummer/autumn', '/art/endlessSummer/bridge')) else None
         g.hasJungle, g.jungleItems = jungle, JUNGLE_ITEMS
+        plain = lambda t: {k: plain(v) for k, v in t.items()} if hasattr(t, 'items') else t
+        def encode(t):
+            t = plain(t)
+            t['position'] = [t['position'][k] for k in (1, 2, 3)]
+            return json.dumps(t)
+        g.jsonEncode = encode
         g.jsonDecode = lambda text: self.lua.table_from(json.loads(text), recursive=True)
         g.package.path = str(MOD / 'lua/?.lua')
         self.source = (MOD / 'lua/ge/extensions/endlessSummer.lua').read_text()
@@ -1491,6 +1527,7 @@ class ModTest(unittest.TestCase):
         self.assertGreater(g.ours('ProceduralMesh'), 0)
         info = self.state().bridgeInfo
         s = g.span
+        roads, walls = ('road', 'race_road', 'lane', 'street', 'stone'), ('stone', 'red', 'white')
         self.assertAlmostEqual(info.length, s.long, delta=5) # a low end without walls could be any road
         inner = s.half - (s.foot or 0) - 0.2
         for i in range(60):
@@ -1499,7 +1536,7 @@ class ModTest(unittest.TestCase):
                 continue
             for part in (-1, -0.6, -0.1, 0.4, 0.9):
                 x, y = g.spanPoint(a, part * inner)
-                old, new = g.spanTop(x, y), g.overlay(x, y, 'road', 'stone')
+                old, new = g.spanTop(x, y), g.overlay(x, y, *roads)
                 if not new and s.wall == 0 and a < 8 and abs(part) == 1:
                     continue # beside the first wall
                 self.assertIsNotNone(new, f'no road at {a:.0f} m, {part * inner:.1f} m from the middle')
@@ -1507,7 +1544,7 @@ class ModTest(unittest.TestCase):
             if s.wall > 0.3 and s.open < a < s.long - s.open:
                 for way in (-1, 1): # the old wall is inside the new one
                     x, y = g.spanPoint(a, way * (s.half + s.thick * 0.5))
-                    self.assertGreater(g.overlay(x, y, 'stone'), g.spanTop(x, y, True) + s.wall)
+                    self.assertGreater(g.overlay(x, y, *walls), g.spanTop(x, y, True) + s.wall)
         return info
 
     def state(self):
@@ -1527,11 +1564,18 @@ class ModTest(unittest.TestCase):
         self.assertIn(('Bridge', False), self.steps())
         old = self.lua.eval('function() local out = {} for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do out[p.material] = true end end return out end')
         self.assertIn('endlessSummer_bridge_red', list(old().keys()))
-        self.set('bridge', 2)
-        self.settle()
-        self.look()
-        self.assertIn('endlessSummer_bridge_white', list(old().keys()))
-        self.assertNotIn('endlessSummer_bridge_red', list(old().keys()))
+        self.assertEqual((info.arches, info.gates), (0, 0))
+        for design, has, lacks, counts in ((2, ('race_road', 'race', 'fence', 'board', 'red'), ('road', 'white', 'block'), (0, 0, 4)),
+                                           (3, ('lane', 'white', 'bloom'), ('race', 'red', 'fence'), (0, 2, 0)), (4, ('street', 'balus', 'block', 'bloom'), ('red', 'white', 'race'), (0, 16, 0))):
+            self.set('bridge', design)
+            self.settle()
+            info = self.look()
+            self.assertEqual((info.towers, info.arches, info.gates), counts)
+            names = [n.replace('endlessSummer_bridge_', '') for n in old().keys()]
+            for name in has:
+                self.assertIn(name, names)
+            for name in lacks:
+                self.assertNotIn(name, names)
         collision = g.calls.collision
         self.set('bridge', 0)
         self.settle()
@@ -1554,18 +1598,19 @@ class ModTest(unittest.TestCase):
             'a lower picture': dict(picture=0.05), 'a short one': dict(long=40, z='function(s) return 14 + s * 0.1 end'),
             'a ramp': dict(z='function(s) return 10.4 + s * 0.12 end', long=200),
         }.items():
-            for at in (15, 0.6 * shape.get('long', 320)):
-                with self.subTest(name, at=at):
+            for design, at in ((1, 15), (1, 0.6 * shape.get('long', 320)), (2, 15), (3, 15), (4, 15)):
+                with self.subTest(name, at=at, design=design):
                     self.start()
                     text = ', '.join(f'{k} = {v}' for k, v in shape.items())
                     self.lua.execute(f'newSpan({{ {text} }}) carOnSpan({at}, 1)')
                     for part in ('jungle', 'grass'):
                         self.set(part, 0)
-                    self.set('bridge', 1)
+                    self.set('bridge', design)
                     self.set('enabled', True)
                     self.settle()
                     info = self.look()
-                    self.assertEqual(info.towers, 0 if name == 'a short one' else 1 if name == 'a ramp' else 2)
+                    self.assertEqual(info.towers, 0 if name == 'a short one' or design > 1 else 1 if name == 'a ramp' else 2)
+                    self.assertGreater(info.arches + info.gates + info.towers, 0 if name != 'a short one' or design > 1 else -1)
 
     def test_no_bridge_under_the_car(self):
         self.start()
@@ -1645,6 +1690,44 @@ class ModTest(unittest.TestCase):
         self.assertGreater(len(feet), 20)
         self.assertGreater(min(abs(s - 80) for s in feet), 4)
 
+    def test_the_road_stays_free_for_cars(self):
+        """No design puts anything in the way of a car, between the walls and up to 4.5 m high"""
+        for design in (1, 2, 3, 4):
+            with self.subTest(design=design):
+                self.bridge()
+                self.set('bridge', design)
+                self.set('enabled', True)
+                self.settle()
+                self.look()
+                hits = self.lua.eval("""function()
+                  local n = 0
+                  for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do for i = 1, #p.faces, 3 do
+                    local x, y, z = 0, 0, 0
+                    for k = 0, 2 do local v = p.verts[p.faces[i + k].v + 1] x, y, z = x + v.x / 3, y + v.y / 3, z + v.z / 3 end
+                    x, y, z = x + o.at.x, y + o.at.y, z + o.at.z
+                    local s, q = spanAt(x, y)
+                    if s > 0.5 and s < span.long - 0.5 and math.abs(q) < span.half - 0.6 then
+                      local up = z - spanTop(x, y, true)
+                      if up > 0.2 and up < 4.5 then n = n + 1 end
+                    end
+                  end end end
+                  return n
+                end""")
+                self.assertEqual(hits(), 0)
+
+    def test_settings_of_1_4_keep_their_colour(self):
+        self.start()
+        self.lua.execute("files['settings/endlessSummer.json'] = { version = 4, bridge = 2 } M.onExtensionLoaded()")
+        self.assertEqual(self.lua.globals().files['settings/endlessSummer.json'] and self.state_of('bridge'), 3)
+        self.set('bridge', 0)
+        self.set('guard', True)
+        self.lua.execute("files['settings/endlessSummer.json'].bridge = 2 M.onExtensionLoaded()")
+        self.assertEqual(self.state_of('bridge'), 2)
+
+    def state_of(self, key):
+        self.lua.execute('M.requestState()')
+        return self.state()[key]
+
     def test_lamps_shine_at_night(self):
         self.bridge()
         g = self.lua.globals()
@@ -1670,6 +1753,104 @@ class ModTest(unittest.TestCase):
         self.lua.execute('sky.time = 0.1 frames(20)')
         self.assertEqual((g.ours('SpotLight'), glass.f.emissiveFactor), (0, '0 0 0'))
         self.assertEqual(g.errors(), '')
+
+    # bridges placed by hand: put() stands them on the map, the deck of each is where the fake bridge is
+    def placed(self, extra=''):
+        self.start()
+        self.lua.execute("newSpan({ x = -300, y = 0, way = 0, long = 120, z = function() return 30 end }) files['/levels/italy/art/shapes/bridge_a.dae'] = 'x'")
+        self.lua.execute('for i = 0, 2 do local o = put(-280 + 40 * i, 0, 29.5) o.title = i == 0 and "myBridge" or nil end put(100, 100, 12, "house") ' + extra)
+        self.lua.execute('carOnSpan(20, 0)')
+        self.g.frames(60)
+        self.assertEqual(self.g.errors(), '')
+
+    def clear_cache(self):
+        """The map is as it was, only the settings are still there"""
+        self.g.M.onClientEndMission()
+        self.lua.execute('for _, o in ipairs(placedNow()) do objects[o.id] = nil end newCar(-100, 300) old, mission = mission, ""')
+        self.lua.execute("package.loaded['ge/extensions/endlessSummer/placed'] = nil") # the game was closed
+        self.load()
+        self.lua.execute('mission = old')
+
+    def places(self):
+        return sorted((round(o.pos.x, 6), round(o.pos.y, 6), round(o.pos.z, 6), o.turn.z, (o.size or o.scale).y, o.f.shapeName or o.f.filename) for o in self.g.placedNow().values())
+
+    def test_placed_bridges_come_back(self):
+        self.placed('put(-200.123456, 0.25, 29.123456)')
+        bridges = [p for p in self.places() if 'bridge' in p[-1]]
+        self.assertEqual(len(bridges), 4)
+        self.assertEqual((self.state().placed.count, self.state().placed.restored), (4, 0)) # with the summer off, and not the house
+        self.clear_cache()
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), bridges)           # the same place, turn and size
+        self.g.frames(5)
+        self.assertEqual((self.state().placed.count, self.state().placed.restored), (4, 4))
+        self.assertEqual(self.g.errors(), '')
+        # they stand on the map now, so the next start makes no doubles
+        self.g.M.onClientEndMission()
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), bridges)
+        self.assertEqual(self.state_of('placed').restored, 0)
+        # another map has none of them
+        self.clear_cache()
+        self.lua.execute("mission = '/levels/other/main.level.json'")
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), [])
+
+    def test_a_placed_bridge_can_get_a_design_and_come_back_with_it(self):
+        self.placed()
+        self.set('bridge', 2)
+        self.set('enabled', True)
+        self.settle()
+        self.look()
+        self.clear_cache()
+        self.g.M.onClientStartMission()
+        self.settle()
+        self.look()
+        self.assertEqual(len(self.places()), 3)
+
+    def test_placed_bridges_without_the_text_of_the_game(self):
+        self.placed()
+        before = [p for p in self.places() if 'bridge' in p[-1]]
+        self.clear_cache()
+        self.lua.execute('deaf = true')
+        self.g.M.onClientStartMission()
+        self.assertEqual([p[:4] for p in self.places()], [p[:4] for p in before])
+        self.clear_cache()
+        self.lua.execute("files['/levels/italy/art/shapes/bridge_a.dae'] = nil") # the mod with the model is gone
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), [])
+        self.assertIn('bridge_a.dae', self.state_of('placed').problem)
+        self.assertEqual(self.state_of('placed').count, 3)                       # it may come back
+
+    def test_moved_and_deleted_bridges(self):
+        self.placed()
+        self.lua.execute('local p = placedNow() p[1]:setPosRot(-281, 1, 29, 0, 0, 0.6, 0.8) objects[p[2].id] = nil')
+        self.g.M.onEditorBeforeSaveLevel()
+        self.g.M.onEditorAfterSaveLevel()
+        want = [p for p in self.places() if 'bridge' in p[-1]]
+        self.assertEqual(len(want), 2)
+        self.clear_cache()
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), want)
+        self.g.M.forget()
+        self.assertEqual(self.state().placed.count, 0)
+        self.assertEqual(self.places(), want)
+        self.clear_cache()
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), [])
+
+    def test_a_placed_prefab_and_the_switch(self):
+        self.placed("local p = put(-280, 60, 30, nil, { class = 'Prefab' }) p.f = { filename = '/levels/x/my.prefab.json' } files[p.f.filename] = 'x' for _, o in ipairs(placedNow()) do if o.f.shapeName and o.f.shapeName:find('bridge') then o.parent = p end end")
+        self.assertEqual(self.state().placed.count, 1)
+        self.lua.execute('for _, o in ipairs(placedNow()) do o.parent = nil end')
+        self.clear_cache()
+        self.set('keep', False)
+        self.g.M.onClientStartMission()
+        self.assertEqual(self.places(), [])
+        self.clear_cache()
+        self.set('keep', True)
+        self.g.M.onClientStartMission()
+        self.assertEqual([p[-1] for p in self.places()], ['/levels/x/my.prefab.json'])
 
     def test_level_end_and_next_level(self):
         g = self.start()

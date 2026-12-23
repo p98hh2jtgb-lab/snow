@@ -11,6 +11,8 @@
     .endless-summer .levels { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 6px; }
     .endless-summer .levels button { flex: 1 1 auto; width: auto; padding: 2px 4px; }
     .endless-summer .info { margin-bottom: 6px; font-size: 12px; opacity: 0.8; }
+    .endless-summer .kept { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .endless-summer .kept button { width: auto; min-height: 22px; font-size: 12px; }
     .endless-summer .steps { margin-bottom: 6px; font-size: 12px; }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; }
     .endless-summer .steps .bad { color: #ffb4a0; }
@@ -27,8 +29,10 @@
     <div class="error" ng-if="s.enabled && !s.busy && s.season === 2 && s.green">{{ s.green }} kinds of trees stayed green</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.water">Rivers and water: {{ s.counts.water || 'none on this map' }}{{ s.water === 4 && s.counts.water ? ' of lava, cars explode in it' : '' }}</div>
-    <div class="info" ng-if="s.enabled && s.bridge && s.bridgeInfo">Bridge: {{ s.bridgeInfo.length }} m long, {{ s.bridgeInfo.towers }} towers, {{ s.bridgeInfo.lamps }} lamps</div>
+    <div class="info" ng-if="s.enabled && s.bridge && s.bridgeInfo">Bridge: {{ s.bridgeInfo.length }} m long, {{ s.bridgeInfo.towers ? s.bridgeInfo.towers + ' towers, ' : '' }}{{ s.bridgeInfo.arches ? s.bridgeInfo.arches + ' arches, ' : '' }}{{ s.bridgeInfo.gates ? s.bridgeInfo.gates + ' gates, ' : '' }}{{ s.bridgeInfo.lamps }} lamps</div>
     <div class="error" ng-if="s.bridgeProblem">{{ s.bridgeProblem }}</div>
+    <div class="info kept" ng-if="s.keep && s.placed.count"><span>Bridges you placed: {{ s.placed.count }} {{ s.placed.count === 1 ? 'piece' : 'pieces' }} remembered{{ s.placed.restored ? ', ' + s.placed.restored + ' put back' : '' }}</span><button ng-click="forget()">Forget</button></div>
+    <div class="error" ng-if="s.keep && s.placed.problem">{{ s.placed.problem }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
     <div class="steps">
       <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>

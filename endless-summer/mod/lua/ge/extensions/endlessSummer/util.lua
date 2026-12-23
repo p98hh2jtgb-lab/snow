@@ -14,7 +14,8 @@ function M.hasAny(text, words)
   return false
 end
 
-function M.objectsOf(class)
+-- pause: called after each object, for a search that runs over several frames
+function M.objectsOf(class, pause)
   local out, seen = {}, {}
   for _, key in ipairs(scenetree.findClassObjects(class) or {}) do
     local obj = scenetree.findObject(key) or (tonumber(key) and scenetree.findObjectById(tonumber(key)))
@@ -23,6 +24,7 @@ function M.objectsOf(class)
       seen[id] = true
       out[#out + 1] = obj
     end
+    if pause then pause() end
   end
   return out
 end

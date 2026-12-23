@@ -10,7 +10,7 @@
 --   sky      fewer clouds, less fog
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
---   bridge   one bridge, chosen by the player, gets a new road, towers, cables and lamps (endlessSummer/bridge.lua)
+--   bridge   one bridge, chosen by the player, gets a new design (endlessSummer/bridge.lua)
 --   leaves   only in autumn: leaves fall round the camera (endlessSummer/leaves.lua)
 -- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
 -- (endlessSummer/autumn.lua) and the sun low.
@@ -23,6 +23,7 @@ local autumn = require('ge/extensions/endlessSummer/autumn')
 local bridge = require('ge/extensions/endlessSummer/bridge')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local leaves = require('ge/extensions/endlessSummer/leaves')
+local placed = require('ge/extensions/endlessSummer/placed')
 local tracks = require('ge/extensions/endlessSummer/tracks')
 local water = require('ge/extensions/endlessSummer/water')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
@@ -35,7 +36,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.4'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.5'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -59,7 +60,8 @@ local DEFAULTS = {
   plants = true,
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
-  bridge = 0,       -- the bridge the player chose: 0 as it is, 1 red, 2 white, 3 blue
+  bridge = 0,       -- the bridge the player chose: 0 as it is, else a number in DESIGNS of bridge.lua
+  keep = true,      -- bridges the player placed are remembered and put back (endlessSummer/placed.lua), also with the summer off
   tracks = true,    -- tyre tracks on the green ground
   leaves = true,    -- falling leaves, only in autumn
   guard = true,     -- switch off a part that ruins the frame rate
@@ -899,7 +901,7 @@ local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
   local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
-    bridgeInfo = bridge.info, bridgeProblem = bridge.problem }
+    bridgeInfo = bridge.info, bridgeProblem = bridge.problem, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -1040,13 +1042,14 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 3 }
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 4 }
 local function clampLevel(key, value) return math.max(key == 'season' and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
   if file.version ~= SETTINGS_VERSION then file = {} end
-  settings.version = SETTINGS_VERSION
+  if not file.designs and file.bridge and file.bridge > 1 then file.bridge = 3 end -- before 1.5: 2 white, 3 blue. Now 3 is the white one
+  settings.version, settings.designs = SETTINGS_VERSION, true
   for key, default in pairs(DEFAULTS) do
     local value = file[key]
     if type(value) ~= type(default) then value = default end
@@ -1073,6 +1076,12 @@ function M.set(key, value)
   jsonWriteFile(SETTINGS_FILE, settings, true)
   startTimer = nil
   sync()
+  sendState()
+end
+
+-- The button "Forget them": the bridges placed on this map are not put back any more
+function M.forget()
+  attempt('placed bridges', placed.forget)
   sendState()
 end
 
@@ -1143,6 +1152,8 @@ function M.onPreRender(dtReal)
   end
 end
 
+local keepBroken = false
+
 function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
@@ -1168,6 +1179,11 @@ function M.onUpdate(dtReal)
     sendState()
   end
   if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
+  if settings.keep and not keepBroken and levelLoaded() then keepBroken = not attempt('placed bridges', placed.update, dtReal) end
+  if placed.changed then
+    placed.changed = false
+    sendState()
+  end
   if change then step(took, working, loading) end
   if startTimer then
     startTimer = startTimer - dtReal
@@ -1179,12 +1195,22 @@ function M.onUpdate(dtReal)
   end
 end
 
-function M.onExtensionLoaded()
-  loadSettings()
-  if levelLoaded() then scheduleStart() end
+local function putBack()
+  if settings.keep and levelLoaded() then attempt('placed bridges', placed.restore) end
 end
 
-M.onClientStartMission = scheduleStart
+function M.onExtensionLoaded()
+  loadSettings()
+  if levelLoaded() then
+    putBack()
+    scheduleStart()
+  end
+end
+
+function M.onClientStartMission()
+  putBack() -- first, one of them may be the bridge that gets a new design
+  scheduleStart()
+end
 function M.onVehicleSpawned(id) water.onVehicleSpawned(scenetree.findObjectById(id)) end
 function M.onClientEndMission()
   revertAll(true)
@@ -1192,6 +1218,7 @@ function M.onClientEndMission()
   survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
   bridge.onLevelEnd()
+  placed.forgetLevel()
 end
 function M.onExtensionUnloaded()
   revertAll(false)
@@ -1209,7 +1236,13 @@ function M.onSerialize()
 end
 
 -- The world editor must never save our textures into the map
-function M.onEditorBeforeSaveLevel() revertAll(true) end
+function M.onEditorBeforeSaveLevel()
+  revertAll(true)
+  if settings.keep then attempt('placed bridges', placed.refresh, true) end
+end
+function M.onEditorDeactivated()
+  if settings.keep and levelLoaded() then attempt('placed bridges', placed.refresh, false) end
+end
 M.onEditorAfterSaveLevel = scheduleStart
 
 return M
