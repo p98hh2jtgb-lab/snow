@@ -55,7 +55,6 @@ def blades(count, length):
 
 def terrain():
     base('es_lush_b', (72, 98, 40), (92, 112, 48), 0.9)
-    base('es_meadow_b', (90, 108, 50), (116, 116, 66), 0.8)
     base('es_moss_b', (98, 104, 76), (78, 98, 50), 0.9)
     macro = 127.5 + 26 * noise(40) + 12 * noise(12)
     save_sizes(np.repeat(macro[..., None], 3, 2), 'es_macro_b', 'color', (512, 1024, 2048))

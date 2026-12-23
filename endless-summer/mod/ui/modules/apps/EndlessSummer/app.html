@@ -1,22 +1,26 @@
 <div class="endless-summer">
   <style>
     .endless-summer { box-sizing: border-box; width: 100%; height: 100%; padding: 10px 12px; overflow-y: auto; color: #fff; background: rgba(18, 26, 16, 0.86); font: 14px/1.3 "Open Sans", sans-serif; }
-    .endless-summer button { width: 100%; min-height: 32px; padding: 4px 8px; border: 0; color: #fff; background: rgba(255, 255, 255, 0.12); font: inherit; cursor: pointer; }
+    .endless-summer button { width: 100%; min-height: 28px; padding: 2px 6px; border: 0; color: #fff; background: rgba(255, 255, 255, 0.12); font: inherit; cursor: pointer; }
     .endless-summer button:hover { background: rgba(255, 255, 255, 0.22); }
     .endless-summer button.on { color: #14200c; background: #a5d15a; }
-    .endless-summer .main { min-height: 40px; margin-bottom: 8px; font-weight: 700; }
-    .endless-summer label { display: flex; justify-content: space-between; align-items: center; min-height: 30px; cursor: pointer; }
+    .endless-summer .main { min-height: 36px; margin-bottom: 6px; font-weight: 700; }
+    .endless-summer label { display: flex; justify-content: space-between; align-items: center; margin: 0; min-height: 25px; cursor: pointer; }
     .endless-summer input { width: 18px; height: 18px; margin: 0; }
-    .endless-summer .levels { display: flex; gap: 4px; margin: 4px 0 8px; }
-    .endless-summer .error { margin-top: 8px; color: #ffb4a0; word-break: break-word; }
+    .endless-summer .levels { display: flex; gap: 4px; margin: 2px 0 6px; }
+    .endless-summer .info { margin-bottom: 6px; font-size: 12px; opacity: 0.8; }
+    .endless-summer .error { margin-bottom: 6px; color: #ffb4a0; word-break: break-word; }
   </style>
   <div ng-if="!s">Loading…</div>
   <div ng-if="s">
     <button class="main" ng-class="{on: s.enabled}" ng-click="set('enabled', !s.enabled)">{{ s.enabled ? 'Summer is ON' : 'Summer is OFF' }}</button>
-    <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
-    <div>3D grass</div>
-    <div class="levels"><button ng-repeat="name in grassLevels" ng-class="{on: s.grass === $index}" ng-click="set('grass', $index)">{{ name }}</button></div>
-    <button ng-click="noon()">Set time to noon</button>
     <div class="error" ng-if="s.error">{{ s.error }}</div>
+    <div class="info" ng-if="s.enabled">{{ s.busy ? 'Planting the jungle…' : s.counts.terrain + ' green grounds, ' + s.counts.grass + ' leafy, ' + s.counts.jungle + ' plants' }}</div>
+    <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
+    <div ng-repeat="v in sliders">
+      <div>{{ v.label }}</div>
+      <div class="levels"><button ng-repeat="name in levels" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
+    </div>
+    <button ng-click="noon()">Set time to noon</button>
   </div>
 </div>

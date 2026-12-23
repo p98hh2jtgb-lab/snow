@@ -11,9 +11,14 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
         { key: 'beaches', label: 'Keep sandy beaches' },
         { key: 'flowers', label: 'Flowers' },
         { key: 'plants', label: 'Green trees and bushes' },
+        { key: 'swapTrees', label: 'Palms replace old trees' },
         { key: 'sky', label: 'Clear summer sky' }
       ]
-      scope.grassLevels = ['Off', 'Low', 'Medium', 'High']
+      scope.sliders = [
+        { key: 'jungle', label: 'Palms and jungle' },
+        { key: 'grass', label: 'Ground plants' }
+      ]
+      scope.levels = ['Off', 'Low', 'Medium', 'High']
 
       scope.set = function (key, value) {
         bngApi.engineLua('extensions.endlessSummer.set("' + key + '", ' + value + ')')

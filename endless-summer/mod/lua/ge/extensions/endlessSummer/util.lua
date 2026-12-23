@@ -1,0 +1,44 @@
+-- Small helpers shared by the parts of Endless Summer.
+
+local M = {}
+
+function M.field(obj, name)
+  local ok, value = pcall(function() return obj:getField(name, 0) end)
+  return ok and value ~= nil and tostring(value) or ''
+end
+
+function M.hasAny(text, words)
+  for _, word in ipairs(words) do
+    if text:find(word, 1, true) then return true end
+  end
+  return false
+end
+
+function M.objectsOf(class)
+  local out = {}
+  for _, key in ipairs(scenetree.findClassObjects(class) or {}) do
+    local obj = scenetree.findObject(key)
+    if obj then out[#out + 1] = obj end
+  end
+  return out
+end
+
+-- Calls fn(x, y, halfWidth) every `step` metres along a DecalRoad.
+function M.walkRoad(road, step, fn)
+  local px, py
+  for i = 0, road:getEdgeCount() - 1 do
+    local mid, left = road:getMiddleEdgePosition(i), road:getLeftEdgePosition(i)
+    local half = math.sqrt((mid.x - left.x) ^ 2 + (mid.y - left.y) ^ 2)
+    M.walkLine(px, py, mid.x, mid.y, step, function(x, y) fn(x, y, half) end)
+    px, py = mid.x, mid.y
+  end
+end
+
+-- Calls fn(x, y) from the first point (left out) to the second (included). Without a first point, only at the second.
+function M.walkLine(ax, ay, bx, by, step, fn)
+  if not ax then return fn(bx, by) end
+  local n = math.max(1, math.ceil(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / step))
+  for k = 1, n do fn(ax + (bx - ax) * k / n, ay + (by - ay) * k / n) end
+end
+
+return M

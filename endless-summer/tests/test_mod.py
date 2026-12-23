@@ -8,7 +8,7 @@ MOD = Path(__file__).resolve().parent.parent / 'mod'
 Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
-objects, byName, nextId, calls = {}, {}, 0, { reloadTerrain = 0, materialReload = 0, setTerrain = 0 }
+objects, byName, nextId, calls = {}, {}, 0, { updateMaterial = 0, materialReload = 0, collision = 0 }
 files, events, clock = {}, {}, 0
 local O = {}
 O.__index = O
@@ -23,14 +23,65 @@ function O:getInternalName() return self.f.internalName end
 function O:getMaterialCount() return #self.mats end
 function O:getMaterial(i) return self.mats[i + 1] end
 function O:registerObject(n) self.name = n byName[n] = self end
-function O:delete() objects[self.id] = nil if self.name then byName[self.name] = nil end end
+function O:delete()
+  assert(not (self.items and next(self.items)), 'deleting a Forest with items hangs the game')
+  objects[self.id] = nil if self.name then byName[self.name] = nil end
+end
 function O:flush() end
 function O:reload() calls.materialReload = calls.materialReload + 1 end
 function O:postApply() end
 function O:addObject() end
+function O:getPosition() return self.pos end
+function O:getWorldBox() return self.box end
+-- terrain: 1024 m square, the materials lie in 128 m stripes along x
+local function stripe(p) return math.floor((p.x + 512) / 128) end
+function O:getMaterialIdxWs(p) return stripe(p) end
+function O:getHeight(p) return p.x > 384 and (p.x - 384) * 3 or 10 end
+function O:updateMaterial(i, name)
+  local mat = self.mats[i + 1]
+  assert(mat.f.internalName == name, 'wrong terrain material index')
+  calls.updateMaterial = calls.updateMaterial + 1
+  shown[name] = mat.f.baseColorBaseTex -- what the player sees
+end
+-- roads and forests
+function O:getEdgeCount() return #self.edges end
+function O:getMiddleEdgePosition(i) return self.edges[i + 1] end
+function O:getLeftEdgePosition(i) local e = self.edges[i + 1] return vec3(e.x + self.half, e.y, 0) end
+function O:getData() return self end
+function O:getItems() local out = {} for _, i in pairs(self.items) do out[#out + 1] = i end return out end
+function O:createNewItem(data, m, scale)
+  assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.dae$'))
+  local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale }
+  self:addItem(setmetatable({
+    getPosition = function(i) return i.pos end,
+    getData = function(i) return { getShapeFile = function() return i.data.f.shapeFile end } end }, { __index = item }))
+  return item
+end
+function O:addItem(item) assert(not self.items[item]) self.items[item] = item end
+function O:removeItem(item) assert(self.items[item], 'item is not in this forest') self.items[item] = nil end
+
+local V = {}
+V.__index = V
+function V:set(x, y, z) self.x, self.y, self.z = x, y, z end
+function vec3(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
+function MatrixF() return { setFromEuler = function() end, setPosition = function(m, p) m.p = p end } end
+function castRayStatic(from, dir, dist) -- one building at x 0..20, y 0..20
+  local roof = from.x >= 0 and from.x < 20 and from.y >= 0 and from.y < 20 and 8 or 0
+  return dist - roof
+end
+be = { reloadCollision = function() calls.collision = calls.collision + 1 end }
+Sim = { getDataBlockSet = function() return { addObject = function() end } end }
+core_terrain = { getTerrain = function() return byName.theTerrain end }
+core_camera = { getPosition = function() return vec3(0, 0, 0) end }
+function getAllVehicles() return { { getPosition = function() return vec3(-400, 100, 10) end } } end
+hasJungle = true
+FS = { findFiles = function(_, dir) return hasJungle and { dir .. 'main.materials.json' } or {} end }
+function readFile(path) return hasJungle and path:find('jungle_rock_island') and jungleItems or nil end
+
 function createObject(class, name, f)
   nextId = nextId + 1
   local o = setmetatable({ id = nextId, class = class, f = f or {} }, O)
+  if class == 'Forest' then o.items = {} end
   objects[nextId] = o
   if name then o:registerObject(name) end
   return o
@@ -44,8 +95,10 @@ scenetree = {
     return out
   end,
 }
-function reloadTerrainMaterials() calls.reloadTerrain = calls.reloadTerrain + 1 end
-function loadJsonMaterialsFile(path) loadedMaterials = path createObject('Material', 'endlessSummer_grass', { version = '1.5' }) end
+function loadJsonMaterialsFile(path)
+  if path:find('endlessSummer/grass') then createObject('Material', 'endlessSummer_grass', { version = '1.5' }) end
+  if path:find('jungle_rock_island/art/shapes/groundcover') then createObject('Material', 'plants_grasses_v2', { version = '1.5' }) end
+end
 function getMissionFilename() return mission or '' end
 function log(level, tag, msg) events[#events + 1] = level .. ' ' .. msg end
 function ui_message() end
@@ -54,8 +107,10 @@ function jsonReadFile(p) return files[p] end
 function jsonWriteFile(p, t) local c = {} for k, v in pairs(t) do c[k] = v end files[p] = c end
 sky = { cloud = 0.6, fog = 0.002, time = 0.4 }
 core_environment = {
-  getCloudCover = function() return sky.cloud end, setCloudCover = function(v) sky.cloud = v end,
-  getFogDensity = function() return sky.fog end, setFogDensity = function(v) sky.fog = v end,
+  getCloudCover = function() return sky.cloud, 'CloudLayer' end, -- newer versions return more than the value
+  setCloudCover = function(v) sky.cloud = v end,
+  getFogDensity = function() return sky.fog, 'LevelInfo' end,
+  setFogDensity = function(v) sky.fog = v end,
   getTimeOfDay = function() return { time = sky.time } end, setTimeOfDay = function(t) sky.time = t.time end,
 }
 function layer(name, gm)
@@ -65,10 +120,26 @@ end
 function level(size, water)
   mission = '/levels/johnson_valley/main.level.json'
   createObject('TerrainMaterialTextureSet', 'set', { baseTexSize = size .. ' ' .. size, macroTexSize = '1024 1024', detailTexSize = '1024 1024' })
-  local t = createObject('TerrainBlock', 'theTerrain', { materialTextureSet = 'set' })
+  createObject('SimGroup', 'MissionGroup')
+  scenetree.MissionGroup = byName.MissionGroup
+  local t = createObject('TerrainBlock', 'theTerrain', { materialTextureSet = 'set', squareSize = '0.5' })
+  t.box = { minExtents = vec3(-512, -512, 0), maxExtents = vec3(512, 512, 400) }
   t.mats = { layer('desert_sand', 'SAND'), layer('rock_cliff', 'ROCK'), layer('asphalt', 'ASPHALT'),
-    layer('dirt_road', 'DIRT'), layer('BeachSand', 'SAND'), layer('grass_dry', 'GRASS'), layer('snow_deep', 'SNOW') }
-  if water then createObject('WaterPlane', 'sea') end
+    layer('dirt_road', 'DIRT'), layer('BeachSand', 'SAND'), layer('grass_dry', 'GRASS'), layer('snow_deep', 'SNOW'),
+    layer('dirt_loose', 'DIRT_DUSTY') }
+  shown = {}
+  for _, m in ipairs(t.mats) do shown[m.f.internalName] = m.f.baseColorBaseTex end
+  -- a dirt track along the whole of the stripe that is called dirt_loose, and one across the desert
+  for i, line in ipairs({ { 448, -512, 448, 512, 30 }, { -450, -512, -450, 512, 4 } }) do
+    local road = createObject('DecalRoad', 'track' .. i, { drivability = '1' })
+    road.edges, road.half = { vec3(line[1], line[2], 0), vec3(line[3], line[4], 0) }, line[5]
+  end
+  local forest = createObject('Forest', 'theForest')
+  for i, shape in ipairs({ 'trees/trees_conifer/tree_pine_a', 'trees/Juniper/dry_bush_01', 'rocks/utah_rock_1', 'objects/streetlight' }) do
+    forest:createNewItem(createObject('TSForestItemData', shape, { shapeFile = '/levels/Utah/art/shapes/' .. shape .. '.dae' }),
+      { p = vec3(-500 + i * 10, 300, 12) }, 1)
+  end
+  if water then createObject('WaterPlane', 'sea').pos = vec3(0, 0, water) end
   createObject('Material', 'dry_bush', { version = '1.5', alphaTest = '1', baseColorFactor = '1 0.5 1 1', baseColorMap = '/levels/x/art/bush.png' })
   createObject('Material', 'palm_leaves', { alphaTest = '1', diffuseColor = '1 1 1 1', colorMap = 'x.dds' })
   createObject('Material', 'street_sign', { version = '1.5', alphaTest = '1', baseColorFactor = '1 1 1 1', baseColorMap = '/levels/tree_valley/art/sign.png' })
@@ -78,22 +149,35 @@ function snapshot()
   local out = {}
   for id = 1, nextId do
     local o = objects[id]
-    if o and o.name ~= 'endlessSummer_grass' then
+    -- materials, item types and emptied Forests of ours may stay
+    if o and not (o.name or ''):find('^endlessSummer') and o.name ~= 'plants_grasses_v2' then
       local keys = {}
       for k in pairs(o.f) do keys[#keys + 1] = k end
       table.sort(keys)
       for _, k in ipairs(keys) do if o.f[k] ~= '' then out[#out + 1] = id .. ' ' .. k .. '=' .. o.f[k] end end
     end
   end
+  for _, i in pairs(byName.theForest.items) do out[#out + 1] = i.data.name .. ' stands' end
+  for name, tex in pairs(shown) do out[#out + 1] = name .. ' shows ' .. tex end
+  table.sort(out)
   return table.concat(out, '\n') .. string.format('\n%.6f %.6f', sky.cloud, sky.fog)
 end
 function frames(n) for _ = 1, n do M.onUpdate(0.05) end end
 function terrainField(name, key)
   for _, o in pairs(objects) do if o.f.internalName == name then return o.f[key] end end
 end
+function jungleItemsPlanted()
+  local out = {}
+  for _, o in pairs(objects) do
+    if o.class == 'Forest' and o.name:find('^endlessSummer') then for _, i in pairs(o.items) do out[#out + 1] = i end end
+  end
+  return out
+end
 function coverLayers()
   local out = {}
-  for _, o in pairs(objects) do if o.class == 'GroundCover' then out[#out + 1] = o.f['layer#0'] end end
+  for _, o in pairs(objects) do
+    if o.class == 'GroundCover' and o.f['material#0'] ~= 'endlessSummer_grass' then out[#out + 1] = o.f['layer#0'] end
+  end
   table.sort(out)
   return table.concat(out, ' ')
 end
@@ -105,15 +189,39 @@ end
 '''
 
 
+# Two definitions in the form of the game's items.level.json
+JUNGLE_ITEMS = '\n'.join(json.dumps(d) for d in [
+    {'class': 'Forest', 'name': 'theForest'},
+    {'class': 'GroundCover', 'name': 'forest_plants', 'material': 'plants_grasses_v2', 'maxBillboardTiltAngle': 60, 'Types': [
+        {'layer': 'Forest', 'billboardUVs': [0, 0.75, 0.25, 0.25], 'probability': 0.6, 'sizeMin': 0.4, 'sizeMax': 0.7, 'maxClumpCount': 3},
+        {'layer': 'Forest', 'billboardUVs': [0, 0.5, 0.25, 0.25], 'probability': None, 'sizeMin': 0.3},
+        {'billboardUVs': [0, 0, 1, 1]}, {}]},
+    {'class': 'GroundCover', 'name': 'Forest_bushes2', 'material': 'plants_grasses_v2', 'Types': [
+        {'layer': 'Forest', 'billboardUVs': [0.5, 0.5, 0.5, 0.5], 'sizeMin': 0.8, 'sizeMax': 1.4}] * 8},
+])
+
+
 class ModTest(unittest.TestCase):
-    def start(self, size=1024, water=False):
+    def start(self, size=1024, water=None, jungle=True):
         self.lua = LuaRuntime()
         self.lua.execute(ENGINE)
+        g = self.lua.globals()
+        g.hasJungle, g.jungleItems = jungle, JUNGLE_ITEMS
+        g.jsonDecode = lambda text: self.lua.table_from(json.loads(text), recursive=True)
+        g.package.path = str(MOD / 'lua/?.lua')
         self.source = (MOD / 'lua/ge/extensions/endlessSummer.lua').read_text()
         self.lua.globals().level(size, water)
         self.load()
         self.g = self.lua.globals()
         return self.g
+
+    def grow(self):
+        """Lets the mod work until the jungle stands."""
+        for _ in range(3000):
+            self.g.frames(1)
+            if not self.g.package.loaded['ge/extensions/endlessSummer/jungle'].busy:
+                return list(self.g.jungleItemsPlanted().values())
+        self.fail('the jungle never gets finished')
 
     def load(self):
         self.lua.globals().M = self.lua.execute(self.source)
@@ -129,14 +237,15 @@ class ModTest(unittest.TestCase):
         g = self.start()
         before = g.snapshot()
         self.set('enabled', True)
-        g.frames(50)
+        self.assertGreater(len(self.grow()), 1000)
         self.assertNotEqual(g.snapshot(), before)
-        self.assertIn('es_meadow_b_1024', g.terrainField('desert_sand', 'baseColorBaseTex'))
-        self.assertIn('es_moss_b_1024', g.terrainField('rock_cliff', 'baseColorBaseTex'))
-        self.assertIn('es_meadow_b_1024', g.terrainField('snow_deep', 'baseColorBaseTex'))
-        self.assertEqual(g.terrainField('asphalt', 'baseColorBaseTex'), '/levels/x/asphalt.png')
-        self.assertEqual(g.terrainField('dirt_road', 'baseColorBaseTex'), '/levels/x/dirt_road.png')
-        self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry snow_deep')
+        self.assertIn('es_lush_b_1024', g.shown['desert_sand'])
+        self.assertIn('es_moss_b_1024', g.shown['rock_cliff'])
+        self.assertIn('es_lush_b_1024', g.shown['snow_deep'])
+        for track in ('asphalt', 'dirt_road', 'dirt_loose'):
+            self.assertEqual(g.shown[track], f'/levels/x/{track}.png')
+        self.assertEqual(g.terrainField('desert_sand', 'baseColorBaseTexSize'), '512')  # 256 m of 0.5 m squares
+        self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry rock_cliff snow_deep')
         self.assertEqual(g.byName['dry_bush'].f['baseColorFactor'], '0.6000 0.5000 0.4800 1.0000')
         self.assertEqual(g.byName['street_sign'].f['baseColorFactor'], '1 1 1 1')
         self.assertAlmostEqual(g.sky.cloud, 0.15)
@@ -144,30 +253,102 @@ class ModTest(unittest.TestCase):
         self.set('enabled', False)
         g.frames(50)
         self.assertEqual(g.snapshot(), before)
-        self.assertEqual(g.calls.reloadTerrain, 2)
+        self.assertEqual(len(g.jungleItemsPlanted()), 0)
+
+    def test_jungle_keeps_clear_of_roads_houses_water_and_cars(self):
+        g = self.start(water=-5)
+        self.set('jungle', 3)
+        self.set('enabled', True)
+        items = self.grow()
+        self.assertIsNone(g.lastState.error)
+        for i in items:
+            x, y = i.pos.x, i.pos.y
+            self.assertGreater(abs(x + 450), 4)                     # the track across the desert
+            self.assertFalse(0 <= x < 20 and 0 <= y < 20)           # the building
+            self.assertGreater((x + 400) ** 2 + (y - 100) ** 2, 64)  # the car
+            self.assertFalse(-256 <= x < 0, 'asphalt or dirt road')
+            self.assertLess(x, 384)                                 # the steep track
+            self.assertLess(abs(i.pos.z - 10), 3)
+        self.assertEqual({i.data.f['collidable'] for i in items}, {'0', '1'})
+        spots = [(round(i.pos.x, 3), round(i.pos.y, 3)) for i in items]
+        self.set('enabled', False)
+        self.set('enabled', True)
+        self.assertEqual(sorted(spots), sorted((round(i.pos.x, 3), round(i.pos.y, 3)) for i in self.grow()))
+        # under the sea nothing grows, only the map's own trees are swapped
+        g = self.start(water=20)
+        self.set('enabled', True)
+        self.assertLessEqual(len(self.grow()), 2)
+
+    def test_old_trees_give_way_only_when_asked(self):
+        g = self.start()
+        self.set('enabled', True)
+        self.grow()
+        self.assertEqual(sorted(i.data.name for i in g.byName['theForest']['items'].values()), ['objects/streetlight', 'rocks/utah_rock_1'])
+        self.set('swapTrees', False)
+        self.grow()
+        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
+        self.set('jungle', 0)
+        g.frames(5)
+        self.assertEqual(len(g.jungleItemsPlanted()), 0)
+
+    def test_game_without_the_jungle_map(self):
+        g = self.start(jungle=False)
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.grow()
+        self.assertIn('Jungle Rock Island', g.lastState.error)
+        self.assertEqual(g.byName['endlessSummer_cover_1'].f['material#0'], 'endlessSummer_grass')
+        self.assertIn('es_lush', g.shown['desert_sand'])
+        self.set('enabled', False)
+        g.frames(50)
+        self.assertEqual(g.snapshot(), before)
+        g.events = self.lua.table()
+
+    def test_leafy_ground_copies_the_jungle_maps_plants(self):
+        g = self.start()
+        self.set('enabled', True)
+        f = g.byName['endlessSummer_cover_1'].f
+        self.assertEqual(f['material#0'], 'plants_grasses_v2')
+        self.assertEqual(f['billboardUVs#0'], '0 0.75 0.25 0.25')
+        self.assertEqual(f['billboardUVs#7'], '0.5 0.5 0.5 0.5')
+        self.assertIsNone(f['billboardUVs#8'])
+        self.assertAlmostEqual(float(f['probability#2']), 0.15)
+
+    def test_material_names(self):
+        self.start()
+        classify = lambda *a: self.g.M.classify(*a)
+        self.assertEqual(classify('rocky_dirt', 'DIRT_ROCKY', False, False), 'lush')
+        self.assertEqual(classify('Sandstone', 'ROCK', False, True), 'moss')
+        self.assertIsNone(classify('Sandstone', 'ROCK', False, False))
+        self.assertIsNone(classify('gravel', 'GRAVEL', False, True))
 
     def test_quick_off_on_off_keeps_the_originals(self):
         g = self.start()
         before = g.snapshot()
         for on in (True, False, True, False):
             self.set('enabled', on)
+            g.frames(2)  # switched off again while the jungle is still being planted
         g.frames(50)
         self.assertEqual(g.snapshot(), before)
 
     def test_beach_stays_sandy_only_with_water(self):
-        g = self.start(water=True)
+        g = self.start(water=-5)
         self.set('enabled', True)
-        self.assertEqual(g.terrainField('BeachSand', 'baseColorBaseTex'), '/levels/x/BeachSand.png')
+        g.frames(20)
+        self.assertEqual(g.shown['BeachSand'], '/levels/x/BeachSand.png')
         self.set('beaches', False)
-        self.assertIn('es_meadow', g.terrainField('BeachSand', 'baseColorBaseTex'))
+        g.frames(20)
+        self.assertIn('es_lush', g.shown['BeachSand'])
 
     def test_changing_one_setting_leaves_the_rest_alone(self):
         g = self.start()
         self.set('enabled', True)
-        reloads = g.calls.reloadTerrain
+        g.frames(20)
+        updates = g.calls.updateMaterial
         self.set('grass', 3)
         self.set('sky', False)
-        self.assertEqual(g.calls.reloadTerrain, reloads)
+        g.frames(20)
+        self.assertEqual(g.calls.updateMaterial, updates)
         self.assertAlmostEqual(g.sky.cloud, 0.6)
         self.set('grass', 0)
         self.assertEqual(g.coverLayers(), '')
@@ -184,17 +365,22 @@ class ModTest(unittest.TestCase):
         g = self.start()
         before = g.snapshot()
         self.set('enabled', True)
-        g.frames(50)
-        summer = g.snapshot()
+        self.grow()
+        saved = lambda: re.sub(r'(?m)^\w+ shows .*\n', '', g.snapshot())  # what is in the objects, not on the screen
+        content = lambda: sorted(re.sub(r'(?m)^\d+ ', '', g.snapshot()).splitlines())
+        summer = content()
         g.M.onEditorBeforeSaveLevel()
-        self.assertEqual(g.snapshot(), before)
+        self.assertNotIn('endlessSummer', saved())
+        self.assertIn('trees/trees_conifer/tree_pine_a stands', saved())
         g.M.onEditorAfterSaveLevel()
-        g.frames(80)
-        self.assertEqual(re.sub(r'(?m)^\d+ ', '', g.snapshot()), re.sub(r'(?m)^\d+ ', '', summer))
+        g.frames(40)
+        self.grow()
+        self.assertEqual(content(), summer)
         g.M.onSerialize()
-        self.assertEqual(g.snapshot(), before)
+        self.assertNotIn('endlessSummer', saved())
         self.load()
-        g.frames(80)
+        g.frames(40)
+        self.grow()
         self.set('enabled', False)
         g.frames(50)
         self.assertEqual(g.snapshot(), before)
@@ -205,24 +391,27 @@ class ModTest(unittest.TestCase):
         g.M.onClientEndMission()
         self.assertEqual(g.coverLayers(), '')
         g.M.onClientStartMission('x')
-        g.frames(80)
+        g.frames(40)
         self.assertNotEqual(g.coverLayers(), '')
+        self.assertGreater(len(self.grow()), 100)
 
     def test_odd_texture_size_is_left_alone(self):
         g = self.start(size=16384)
         self.set('enabled', True)
-        self.assertEqual(g.terrainField('desert_sand', 'baseColorBaseTex'), '/levels/x/desert_sand.png')
+        g.frames(20)
+        self.assertEqual(g.shown['desert_sand'], '/levels/x/desert_sand.png')
 
     def test_no_level(self):
         g = self.start()
         g.mission = ''
         self.set('enabled', True)
-        self.assertEqual(g.calls.reloadTerrain, 0)
+        g.frames(20)
+        self.assertEqual(g.calls.updateMaterial, 0)
 
     def test_textures_have_the_size_their_name_says(self):
         self.start()
         lua = self.source
-        for kind in ('lush', 'meadow', 'moss'):
+        for kind in ('lush', 'moss'):
             for size in re.findall(r'\[(\d+)\]', re.search(r'BASE_SIZES = (.*)', lua)[1]):
                 self.check(f'es_{kind}_b_{size}.color.png', size)
         for size in re.findall(r'\[(\d+)\]', re.search(r'FINE_SIZES = (.*)', lua)[1]):

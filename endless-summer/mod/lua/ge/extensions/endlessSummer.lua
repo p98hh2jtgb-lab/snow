@@ -1,11 +1,16 @@
 -- Endless Summer: turns any map green, deserts and snow included.
 --
--- Four independent parts, each with apply() and revert():
+-- Independent parts, each with apply() and revert():
 --   terrain  natural terrain materials get green textures (roads and beaches stay)
---   grass    GroundCover objects grow 3D grass and flowers on those materials
+--   grass    GroundCover objects grow low leafy plants and flowers on those materials
 --   plants   dry bushes, grass and leaves are tinted green
+--   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
 -- Everything is runtime only. Switching off puts the original values back.
+
+local util = require('ge/extensions/endlessSummer/util')
+local jungle = require('ge/extensions/endlessSummer/jungle')
+local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
 
 local M = {}
 
@@ -14,7 +19,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local MAX_COVERS = 8          -- GroundCover objects at once, one per terrain layer
+local MAX_LAYERS = 10         -- terrain layers with ground plants at once
 local PLANTS_PER_FRAME = 8    -- material reloads per frame, so switching does not freeze the game
 local START_DELAY = 1.5       -- seconds after a level start before the map is changed
 
@@ -23,24 +28,33 @@ local DEFAULTS = {
   terrain = true,
   rocks = true,     -- moss on rocks and cliffs
   beaches = true,   -- keep beach sand on maps that have water
-  grass = 2,        -- 0 off, 1 low, 2 medium, 3 high
+  grass = 2,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
+  jungle = 2,       -- palms and tropical bushes: 0 off, 1 low, 2 medium, 3 high
+  swapTrees = true, -- the jungle takes the place of the map's own trees
   flowers = true,
   plants = true,
   sky = true,
 }
 
+-- Jungle Rock Island uses 600000 elements at radius 80 for its forest floor
 local COVER_LEVELS = {
-  { maxElements = 6000,  radius = 55,  gridSize = 7 },
-  { maxElements = 14000, radius = 75,  gridSize = 9 },
-  { maxElements = 28000, radius = 100, gridSize = 11 },
+  { maxElements = 80000,  radius = 50 },
+  { maxElements = 200000, radius = 65 },
+  { maxElements = 400000, radius = 80 },
 }
 
--- uv = the cell in the grass atlas: x y width height
-local COVER_TYPES = {
-  { uv = '0 0 0.5 0.5',     p = 0.64, min = 0.22, max = 0.45, slope = 42, clump = 6 },
-  { uv = '0.5 0 0.5 0.5',   p = 0.22, min = 0.45, max = 0.85, slope = 35, clump = 4 },
-  { uv = '0 0.5 0.5 0.5',   p = 0.08, min = 0.25, max = 0.45, slope = 30, clump = 5, flower = true },
-  { uv = '0.5 0.5 0.5 0.5', p = 0.06, min = 0.30, max = 0.55, slope = 30, clump = 4, flower = true },
+-- The leafy ground of the game's own Jungle Rock Island, read from its files when the mod is switched on.
+local JUNGLE_LEVEL = '/levels/jungle_rock_island/'
+local LEAFY = { { name = 'forest_plants', share = 1 }, { name = 'Forest_bushes2', share = 0.15 } }
+
+-- Our own atlas: the flowers, and the grass for a game without that map. uv = its cell: x y width height
+local OWN_GRASS = {
+  { uv = '0 0 0.5 0.5',     p = 0.75, min = 0.22, max = 0.45, clump = 6, radius = 1.6 },
+  { uv = '0.5 0 0.5 0.5',   p = 0.25, min = 0.35, max = 0.65, clump = 4, radius = 1.6 },
+}
+local OWN_FLOWERS = {
+  { uv = '0 0.5 0.5 0.5',   p = 0.5, min = 0.25, max = 0.45, clump = 5, radius = 1.6 },
+  { uv = '0.5 0.5 0.5 0.5', p = 0.5, min = 0.30, max = 0.55, clump = 4, radius = 1.6 },
 }
 
 -- Pixel sizes the textures ship in. A terrain texture must have exactly the size its texture set asks for.
@@ -50,39 +64,22 @@ local FINE_SIZES = { [512] = true, [1024] = true, [2048] = true }
 local settings = {}
 local active = {}     -- part name -> key it was applied with
 local saved = {}      -- terrain: list of { id, field, value }
+local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
+local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
+local roadside = nil  -- terrain material name -> true when it lies mostly under roads, worked out once per level
+local leafy = nil     -- the ground plants read from Jungle Rock Island
 local plants = {}     -- material id -> { field, value }
 local plantQueue = {} -- { id, field, value }
 local covers = {}     -- names of our GroundCover objects
 local env = {}        -- field -> { before, set }
 local startTimer = nil
 local lastError = nil
-local counts = { terrain = 0, grass = 0, plants = 0 }
+local counts = { terrain = 0, grass = 0, plants = 0, jungle = 0 }
 
 -- helpers -------------------------------------------------------------------------------------
 
 local function levelLoaded()
   return (getMissionFilename and getMissionFilename() or '') ~= ''
-end
-
-local function field(obj, name)
-  local ok, value = pcall(function() return obj:getField(name, 0) end)
-  return ok and value ~= nil and tostring(value) or ''
-end
-
-local function hasAny(text, words)
-  for _, word in ipairs(words) do
-    if text:find(word, 1, true) then return true end
-  end
-  return false
-end
-
-local function objectsOf(class)
-  local out = {}
-  for _, key in ipairs(scenetree.findClassObjects(class) or {}) do
-    local obj = scenetree.findObject(key)
-    if obj then out[#out + 1] = obj end
-  end
-  return out
 end
 
 -- terrain -------------------------------------------------------------------------------------
@@ -91,10 +88,11 @@ local PAVED = { 'asphalt', 'concrete', 'tarmac', 'pavement', 'paving', 'cobble',
   'runway', 'parking', 'rumble', 'metal', 'wood', 'plastic', 'rubber', 'glass', 'curb', 'kerb' }
 local TRACKS = { 'road', 'track', 'path', 'trail', 'gravel', 'railway' }
 local ROCKS = { 'rock', 'cliff', 'stone', 'boulder', 'slickrock', 'mountain' }
+local CLIFFS = { 'cliff', 'boulder', 'slickrock', 'mountain' }
 local OPEN_GROUND = { 'sand', 'dirt', 'mud', 'desert', 'dune', 'dust', 'soil', 'earth', 'clay', 'ground',
   'salt', 'playa', 'snow', 'ice', 'frost', 'forest', 'leaves', 'field' }
 
--- What a terrain material becomes: 'lush', 'meadow', 'moss', or nil to leave it alone.
+-- What a terrain material becomes: 'lush', 'moss', or nil to leave it alone.
 -- The name counts first, because many maps give a road and a field the same groundmodel.
 function M.classify(name, groundmodel, keepBeaches, rocks)
   name, groundmodel = (name or ''):lower(), (groundmodel or ''):lower()
@@ -102,12 +100,14 @@ function M.classify(name, groundmodel, keepBeaches, rocks)
   if name:find('grass', 1, true) then return 'lush' end
   if hasAny(name, TRACKS) then return nil end
   if name:find('beach', 1, true) and keepBeaches then return nil end
-  if hasAny(name, ROCKS) then return rocks and 'moss' or nil end
+  name = name:gsub('sandstone', 'rock')
+  local open = hasAny(name, OPEN_GROUND) and not hasAny(name, CLIFFS) -- "rocky_dirt" is ground, "dirt_cliff" is not
+  if not open and hasAny(name, ROCKS) then return rocks and 'moss' or nil end
   if hasAny(groundmodel, PAVED) or hasAny(groundmodel, TRACKS) then return nil end
   if groundmodel:find('grass', 1, true) then return 'lush' end
-  if hasAny(name, OPEN_GROUND) then return 'meadow' end
+  if open then return 'lush' end
+  if hasAny(groundmodel, OPEN_GROUND) then return 'lush' end
   if hasAny(groundmodel, ROCKS) then return rocks and 'moss' or nil end
-  if hasAny(groundmodel, OPEN_GROUND) then return 'meadow' end
   return nil
 end
 
@@ -116,21 +116,59 @@ local function mapHasWater()
     or #(scenetree.findClassObjects('WaterBlock') or {}) > 0
 end
 
--- Every material painted on the map: { mat, name, kind, set }
+-- Dirt tracks are often painted with a material that has an innocent name such as "dirt_loose". It gives itself
+-- away by where it lies: compare the area of roads on each material with the area of the material.
+local function findRoadside()
+  local out, area, roads = {}, {}, {}
+  local block = core_terrain.getTerrain()
+  if not block then return out end
+  local box, at = block:getWorldBox(), vec3(0, 0, 0)
+  local lo, hi, n = box.minExtents, box.maxExtents, 120
+  local cell = (hi.x - lo.x) * (hi.y - lo.y) / (n * n)
+  local function add(sums, x, y, amount)
+    at:set(x, y, 0)
+    local i = block:getMaterialIdxWs(at)
+    if i then sums[i] = (sums[i] or 0) + amount end
+  end
+  for i = 0, n - 1 do
+    for k = 0, n - 1 do
+      add(area, lo.x + (hi.x - lo.x) * (i + 0.5) / n, lo.y + (hi.y - lo.y) * (k + 0.5) / n, cell)
+    end
+  end
+  for _, road in ipairs(objectsOf('DecalRoad')) do
+    if (tonumber(field(road, 'drivability')) or 0) > 0 then
+      util.walkRoad(road, 5, function(x, y, half) add(roads, x, y, half * 2 * 5) end)
+    end
+  end
+  for i, onRoad in pairs(roads) do
+    local mat = i >= 0 and i < block:getMaterialCount() and block:getMaterial(i)
+    if mat and onRoad > 0.3 * (area[i] or 0) then out[mat:getInternalName() or ''] = true end
+  end
+  return out
+end
+
+-- Every material painted on the map: { mat, id, name, kind, set, square, slots }
 local function terrainLayers()
   local out, seen = {}, {}
   local keepBeaches = settings.beaches and mapHasWater()
+  if not roadside then
+    local ok, found = pcall(findRoadside)
+    if not ok then log('W', TAG, 'could not look for dirt tracks: ' .. tostring(found)) end
+    roadside = ok and found or {}
+  end
   for _, block in ipairs(objectsOf('TerrainBlock')) do
-    local set = field(block, 'materialTextureSet')
+    local set, square = field(block, 'materialTextureSet'), tonumber(field(block, 'squareSize')) or 1
     for i = 0, block:getMaterialCount() - 1 do
       local mat = block:getMaterial(i)
       local id = mat and mat:getId()
       if id and not seen[id] then
-        seen[id] = true
         local name = mat:getInternalName() or ''
-        out[#out + 1] = { mat = mat, id = id, name = name, set = set,
-          kind = M.classify(name, field(mat, 'groundmodelName'), keepBeaches, settings.rocks) }
+        local kind = M.classify(name, field(mat, 'groundmodelName'), keepBeaches, settings.rocks)
+        if roadside[name] and not name:lower():find('grass', 1, true) then kind = nil end
+        seen[id] = { mat = mat, id = id, name = name, set = set, square = square, kind = kind, slots = {} }
+        out[#out + 1] = seen[id]
       end
+      if id then table.insert(seen[id].slots, { block:getId(), i }) end
     end
   end
   return out
@@ -147,6 +185,9 @@ local function setTerrainField(layer, name, value)
   layer.mat:setField(name, 0, value)
 end
 
+-- The engine measures texture sizes in terrain squares, which are not always 1 m
+local function metres(layer, size) return tostring(math.max(1, math.floor(size / layer.square + 0.5))) end
+
 local function paintPbr(layer)
   local set = scenetree.findObject(layer.set)
   local base = set and pixelSize(set, 'baseTexSize')
@@ -155,12 +196,12 @@ local function paintPbr(layer)
     return false
   end
   setTerrainField(layer, 'baseColorBaseTex', ART .. 'terrain/es_' .. layer.kind .. '_b_' .. base .. '.color.png')
-  setTerrainField(layer, 'baseColorBaseTexSize', '256')
+  setTerrainField(layer, 'baseColorBaseTexSize', metres(layer, 256))
 
   local macro = pixelSize(set, 'macroTexSize')
   if FINE_SIZES[macro] then
     setTerrainField(layer, 'baseColorMacroTex', ART .. 'terrain/es_macro_b_' .. macro .. '.color.png')
-    setTerrainField(layer, 'baseColorMacroTexSize', '60')
+    setTerrainField(layer, 'baseColorMacroTexSize', metres(layer, 60))
     setTerrainField(layer, 'baseColorMacroStrength', '0.12 0.18')
   end
 
@@ -168,26 +209,36 @@ local function paintPbr(layer)
   local detail = pixelSize(set, 'detailTexSize')
   if FINE_SIZES[detail] and layer.kind ~= 'moss' then
     setTerrainField(layer, 'baseColorDetailTex', ART .. 'terrain/es_detail_b_' .. detail .. '.color.png')
-    setTerrainField(layer, 'baseColorDetailTexSize', '3')
+    setTerrainField(layer, 'baseColorDetailTexSize', metres(layer, 3))
     setTerrainField(layer, 'baseColorDetailStrength', '0.3 0')
     setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/es_detail_nm_' .. detail .. '.normal.png')
-    setTerrainField(layer, 'normalDetailTexSize', '3')
+    setTerrainField(layer, 'normalDetailTexSize', metres(layer, 3))
   end
   return true
 end
 
 local function paintClassic(layer)
   setTerrainField(layer, 'diffuseMap', ART .. 'terrain/es_' .. layer.kind .. '_b_1024.color.png')
-  setTerrainField(layer, 'diffuseSize', '256')
+  setTerrainField(layer, 'diffuseSize', metres(layer, 256))
   return true
 end
 
-local function reloadTerrain()
-  if reloadTerrainMaterials then
-    reloadTerrainMaterials()
-  else
-    log('W', TAG, 'reloadTerrainMaterials is missing in this game version')
+-- setField alone changes nothing on screen: the block copies its materials' textures into its own arrays.
+-- (reloadTerrainMaterials() alone left the old ground on screen when it was tried on Utah.)
+local function readAgain(layers)
+  for _, layer in ipairs(layers) do
+    for _, slot in ipairs(layer.slots) do
+      terrainQueue[slot[1] .. ' ' .. slot[2]] = { slot[1], slot[2], layer.name }
+    end
   end
+end
+
+-- One material per frame, each can take a moment
+local function updateTerrain()
+  local key, job = next(terrainQueue)
+  terrainQueue[key] = nil
+  local block = scenetree.findObjectById(job[1])
+  if block then block:updateMaterial(job[2], job[3]) end
 end
 
 local terrain = {}
@@ -201,22 +252,23 @@ function terrain.apply()
   for _, layer in ipairs(terrainLayers()) do
     if layer.kind then
       local paint = layer.set ~= '' and paintPbr or paintClassic
-      if paint(layer) then counts.terrain = counts.terrain + 1 end
+      if paint(layer) then painted[#painted + 1] = layer end
     end
   end
-  if counts.terrain > 0 then reloadTerrain() end
+  counts.terrain = #painted
+  readAgain(painted)
 end
 
 function terrain.revert(leaving)
-  local changed = #saved > 0
   for i = #saved, 1, -1 do
     local s = saved[i]
     local mat = scenetree.findObjectById(s.id)
     if mat then mat:setField(s.field, 0, s.value) end
   end
-  saved = {}
+  terrainQueue = {}
+  if not leaving then readAgain(painted) end
+  saved, painted = {}, {}
   counts.terrain = 0
-  if changed and not leaving then reloadTerrain() end
 end
 
 -- grass ---------------------------------------------------------------------------------------
@@ -224,71 +276,123 @@ end
 local grass = {}
 
 function grass.key()
-  return settings.grass > 0 and table.concat({ settings.grass, tostring(settings.flowers), tostring(settings.beaches) }, ' ')
+  return settings.grass > 0 and table.concat({ settings.grass, tostring(settings.flowers),
+    tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
-local function growOn(layerName, index)
+-- The plants of LEAFY as { material, tilt, types }, or nil when the game has no Jungle Rock Island
+local function readLeafy()
+  local text = readFile(JUNGLE_LEVEL .. 'main/MissionGroup/Level_objects/vegetation/items.level.json')
+  if type(text) ~= 'string' then return nil end
+  local defs = {}
+  for line in text:gmatch('[^\r\n]+') do -- one object per line
+    if line:find('"GroundCover"', 1, true) then
+      local ok, def = pcall(jsonDecode, line)
+      if ok and type(def) == 'table' and def.name then defs[def.name] = def end
+    end
+  end
+  local function number(value, default) return type(value) == 'number' and value or default end
+  local out = { types = {} }
+  for _, want in ipairs(LEAFY) do
+    local def = defs[want.name]
+    if def and def.material and (not out.material or out.material == def.material) then
+      out.material = def.material
+      out.tilt = number(def.maxBillboardTiltAngle, 60)
+      for _, t in ipairs(type(def.Types) == 'table' and def.Types or {}) do
+        local uv = t.billboardUVs
+        if type(uv) == 'table' and uv[4] and type(t.layer) == 'string' and t.layer ~= '' and #out.types < 8 then
+          local min = number(t.sizeMin, 0.4)
+          out.types[#out.types + 1] = { uv = table.concat(uv, ' '), p = number(t.probability, 1) * want.share,
+            min = min, max = math.max(min, number(t.sizeMax, 1)),
+            clump = number(t.maxClumpCount, 1), radius = number(t.clumpRadius, 1) }
+        end
+      end
+    end
+  end
+  return #out.types > 0 and out or nil
+end
+
+local function growOn(layerName, material, types, amount, tilt)
   local level = COVER_LEVELS[settings.grass]
-  local name = COVER_PREFIX .. index
+  local name = COVER_PREFIX .. (#covers + 1)
   local old = scenetree.findObject(name)
   if old then old:delete() end
 
   local cover = createObject('GroundCover')
   local function set(key, i, value) cover:setField(key, i, tostring(value)) end
-  set('material', 0, GRASS_MATERIAL)
+  set('material', 0, material)
   set('radius', 0, level.radius)
   set('dissolveRadius', 0, level.radius * 0.7)
-  set('gridSize', 0, level.gridSize)
-  set('maxElements', 0, level.maxElements)
+  set('gridSize', 0, 8)
+  set('maxElements', 0, math.floor(level.maxElements * amount))
+  set('maxBillboardTiltAngle', 0, tilt)
   set('reflectScale', 0, 0)
   set('zOffset', 0, -0.02)
-  set('seed', 0, 100 + index)
+  set('seed', 0, 100 + #covers)
   set('windGustLength', 0, 20)
   set('windGustFrequency', 0, 0.15)
   set('windGustStrength', 0, 0.12)
   set('windTurbulenceFrequency', 0, 1.2)
   set('windTurbulenceStrength', 0, 0.04)
-  local slot = 0
-  for _, t in ipairs(COVER_TYPES) do
-    if settings.flowers or not t.flower then
-      set('billboardUVs', slot, t.uv)
-      set('layer', slot, layerName)
-      set('probability', slot, t.p)
-      set('sizeMin', slot, t.min)
-      set('sizeMax', slot, t.max)
-      set('sizeExponent', slot, 1.3)
-      set('windScale', slot, 1)
-      set('maxSlope', slot, t.slope)
-      set('minElevation', slot, -99999)
-      set('maxElevation', slot, 99999)
-      set('minClumpCount', slot, 1)
-      set('maxClumpCount', slot, t.clump)
-      set('clumpExponent', slot, 1.2)
-      set('clumpRadius', slot, 1.6)
-      slot = slot + 1
-    end
+  for i, t in ipairs(types) do
+    local slot = i - 1
+    set('billboardUVs', slot, t.uv)
+    set('layer', slot, layerName)
+    set('probability', slot, t.p)
+    set('sizeMin', slot, t.min)
+    set('sizeMax', slot, t.max)
+    set('sizeExponent', slot, 1)
+    set('windScale', slot, 1)
+    set('maxSlope', slot, 50)
+    set('minElevation', slot, -99999)
+    set('maxElevation', slot, 99999)
+    set('minClumpCount', slot, 1)
+    set('maxClumpCount', slot, t.clump)
+    set('clumpExponent', slot, 1)
+    set('clumpRadius', slot, t.radius)
   end
   cover.canSave = false
   cover:registerObject(name)
+  covers[#covers + 1] = name
   if scenetree.MissionGroup then scenetree.MissionGroup:addObject(cover) end
   pcall(function() cover:postApply() end)
-  covers[#covers + 1] = name
 end
 
 function grass.apply()
   if not scenetree.findObject(GRASS_MATERIAL) then
     loadJsonMaterialsFile(ART .. 'grass/main.materials.json')
   end
-  for _, layer in ipairs(terrainLayers()) do
-    if (layer.kind == 'lush' or layer.kind == 'meadow') and layer.name ~= '' then
-      if #covers >= MAX_COVERS then
-        log('W', TAG, 'no 3D grass on "' .. layer.name .. '": limit of ' .. MAX_COVERS .. ' layers')
-      else
-        growOn(layer.name, #covers + 1)
+  if leafy == nil then
+    leafy = readLeafy() or false
+    if leafy then
+      for _, file in ipairs(FS:findFiles(JUNGLE_LEVEL .. 'art/shapes/groundcover/', '*materials.json', -1, true, false)) do
+        loadJsonMaterialsFile(file)
       end
+      if not scenetree.findObject(leafy.material) then leafy = false end
+    end
+    if not leafy then log('W', TAG, 'no ground plants from Jungle Rock Island, using plain grass') end
+  end
+
+  local layers = {}
+  for _, kind in ipairs({ 'lush', 'moss' }) do -- ground before rocks, in case there are too many
+    for _, layer in ipairs(terrainLayers()) do
+      if layer.kind == kind and layer.name ~= '' then layers[#layers + 1] = layer end
     end
   end
-  counts.grass = #covers
+  for i, layer in ipairs(layers) do
+    if i > MAX_LAYERS then
+      log('W', TAG, 'no ground plants on "' .. layer.name .. '": limit of ' .. MAX_LAYERS .. ' layers')
+    else
+      local amount = layer.kind == 'moss' and 0.5 or 1
+      if leafy then
+        growOn(layer.name, leafy.material, leafy.types, amount, leafy.tilt)
+      else
+        growOn(layer.name, GRASS_MATERIAL, OWN_GRASS, amount, 60)
+      end
+      if settings.flowers then growOn(layer.name, GRASS_MATERIAL, OWN_FLOWERS, amount * 0.04, 60) end
+    end
+  end
+  counts.grass = math.min(#layers, MAX_LAYERS)
 end
 
 function grass.revert()
@@ -310,6 +414,7 @@ local DRY = { 'dry', 'dead', 'desert', 'brown', 'autumn', 'fall', 'utah', 'sage'
 function M.plantTint(text, alphaTest)
   text = text:lower()
   if not alphaTest or text:find('vehicles/', 1, true) or text:find(TAG:lower(), 1, true) then return nil end
+  if text:find('jungle_rock_island', 1, true) then return nil end -- green already, and our palms come from there
   -- the level's own folder name says nothing about one material, and a street is not a tree
   if not hasAny(text:gsub('levels/[^/]+/', ''):gsub('street', ''), PLANTS) then return nil end
   if hasAny(text, DRY) then return { 0.60, 1.0, 0.48 } end
@@ -374,16 +479,22 @@ local ENV = {
   { name = 'fog', get = 'getFogDensity', set = 'setFogDensity', summer = function(v) return v * 0.5 end },
 }
 
+-- The getters return more than one value in some game versions, so only the first may reach tonumber
+local function read(e)
+  local value = core_environment[e.get]()
+  return tonumber(value)
+end
+
 local sky = {}
 
 function sky.key() return settings.sky and 'on' end
 
 function sky.apply()
   for _, e in ipairs(ENV) do
-    local before = tonumber(core_environment[e.get]() or nil)
+    local before = read(e)
     if before then
       core_environment[e.set](e.summer(before))
-      env[e.name] = { before = before, set = tonumber(core_environment[e.get]()) or e.summer(before) }
+      env[e.name] = { before = before, set = read(e) or e.summer(before) }
     end
   end
 end
@@ -391,7 +502,7 @@ end
 function sky.revert()
   for _, e in ipairs(ENV) do
     local was = env[e.name]
-    local now = was and tonumber(core_environment[e.get]() or nil)
+    local now = was and read(e)
     -- a value the player changed in the meantime stays theirs
     if now and math.abs(now - was.set) <= math.abs(was.set) * 0.01 + 1e-7 then
       core_environment[e.set](was.before)
@@ -400,12 +511,36 @@ function sky.revert()
   env = {}
 end
 
+-- jungle --------------------------------------------------------------------------------------
+
+local palms = {}
+
+function palms.key()
+  return settings.jungle > 0 and table.concat({ settings.jungle, tostring(settings.swapTrees),
+    tostring(settings.beaches), tostring(settings.rocks) }, ' ')
+end
+
+function palms.apply()
+  local kinds = {} -- for the map's main terrain block, by its material index
+  local block = core_terrain.getTerrain()
+  local id = block and block:getId()
+  for _, layer in ipairs(terrainLayers()) do
+    for _, slot in ipairs(layer.slots) do
+      if slot[1] == id and layer.kind then kinds[slot[2]] = layer.kind == 'moss' and 0.4 or 1 end
+    end
+  end
+  jungle.start({ level = settings.jungle, swapTrees = settings.swapTrees, kinds = kinds })
+end
+
+function palms.revert(leaving) jungle.stop(leaving) end
+
 -- control -------------------------------------------------------------------------------------
 
 local PARTS = {
   { name = 'terrain', part = terrain },
   { name = 'grass', part = grass },
   { name = 'plants', part = greenery },
+  { name = 'jungle', part = palms },
   { name = 'sky', part = sky },
 }
 
@@ -419,7 +554,8 @@ local function attempt(what, fn, ...)
 end
 
 local function sendState()
-  local state = { counts = counts, error = lastError, level = levelLoaded() }
+  counts.jungle = jungle.planted
+  local state = { counts = counts, busy = jungle.busy, error = lastError, level = levelLoaded() }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -454,6 +590,8 @@ local function revertAll(leaving)
   startTimer = nil
 end
 
+local function clampLevel(value) return math.max(0, math.min(#COVER_LEVELS, math.floor(value))) end
+
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
   for key, default in pairs(DEFAULTS) do
@@ -461,7 +599,7 @@ local function loadSettings()
     if type(value) ~= type(default) then value = default end
     settings[key] = value
   end
-  settings.grass = math.max(0, math.min(#COVER_LEVELS, math.floor(settings.grass)))
+  settings.grass, settings.jungle = clampLevel(settings.grass), clampLevel(settings.jungle)
 end
 
 function M.set(key, value)
@@ -469,7 +607,7 @@ function M.set(key, value)
     log('E', TAG, 'unknown setting or wrong type: ' .. tostring(key))
     return
   end
-  if key == 'grass' then value = math.max(0, math.min(#COVER_LEVELS, math.floor(value))) end
+  if type(value) == 'number' then value = clampLevel(value) end
   settings[key] = value
   jsonWriteFile(SETTINGS_FILE, settings, true)
   startTimer = nil
@@ -493,9 +631,13 @@ end
 -- For bug reports: writes what the mod sees on this map to the console and beamng.log
 function M.report()
   for _, layer in ipairs(terrainLayers()) do
-    log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s', layer.name,
-      field(layer.mat, 'groundmodelName'), layer.kind or 'unchanged'))
+    local set = layer.set ~= '' and scenetree.findObject(layer.set)
+    log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s%s, set "%s" base %s macro %s detail %s, now %s', layer.name,
+      field(layer.mat, 'groundmodelName'), layer.kind or 'unchanged', roadside[layer.name] and ' (under roads)' or '', layer.set,
+      set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
+      field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
+  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted)
   log('I', TAG, 'last error: ' .. tostring(lastError))
 end
 
@@ -509,6 +651,16 @@ end
 
 function M.onUpdate(dtReal)
   if #plantQueue > 0 then attempt('plants', flushPlants, PLANTS_PER_FRAME) end
+  if next(terrainQueue) and not attempt('terrain', updateTerrain) then sendState() end
+  local done, err = jungle.update()
+  if done then
+    if err then
+      lastError = 'jungle: ' .. err
+      log('E', TAG, lastError)
+    end
+    log('I', TAG, 'jungle: ' .. jungle.planted .. ' plants')
+    sendState()
+  end
   if startTimer then
     startTimer = startTimer - dtReal
     if startTimer <= 0 then
@@ -525,8 +677,16 @@ function M.onExtensionLoaded()
 end
 
 M.onClientStartMission = scheduleStart
-function M.onClientEndMission() revertAll(true) end
-function M.onExtensionUnloaded() revertAll(false) flushPlants(math.huge) end
+function M.onClientEndMission()
+  revertAll(true)
+  roadside, leafy = nil, nil -- the level's materials go with it
+  jungle.onLevelEnd()
+end
+function M.onExtensionUnloaded()
+  revertAll(false)
+  flushPlants(math.huge)
+  while next(terrainQueue) do updateTerrain() end
+end
 
 -- Lua reload (Ctrl+L): the originals would be lost with this module, so they go back first
 function M.onSerialize()
