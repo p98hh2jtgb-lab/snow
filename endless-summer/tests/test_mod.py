@@ -296,6 +296,7 @@ class ModTest(unittest.TestCase):
         before = g.snapshot()
         self.set('enabled', True)
         self.grow()
+        g.frames(20)  # the jungle gives up at once, the ground still needs one frame per material
         self.assertIn('Jungle Rock Island', g.lastState.error)
         self.assertEqual(g.byName['endlessSummer_cover_1'].f['material#0'], 'endlessSummer_grass')
         self.assertIn('es_lush', g.shown['desert_sand'])
