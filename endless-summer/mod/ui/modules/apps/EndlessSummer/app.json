@@ -2,9 +2,9 @@
   "domElement": "<endless-summer></endless-summer>",
   "name": "Endless Summer",
   "types": ["ui.apps.categories.utility"],
-  "description": "Turn any map into a green summer jungle or a golden autumn forest, even the desert",
-  "css": {"left": "20px", "top": "120px", "width": "260px", "height": "700px"},
+  "description": "Turn any map into a green summer jungle or a golden autumn forest, and any bridge into one of eight new ones",
+  "css": {"left": "20px", "top": "120px", "width": "290px", "height": "640px"},
   "author": "p98hh2jtgb-lab",
-  "version": "1.5",
+  "version": "1.6",
   "directive": "endlessSummer"
 }

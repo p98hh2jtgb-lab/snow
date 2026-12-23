@@ -155,7 +155,7 @@ function O:createMesh(levels)
   assert(self.class == 'ProceduralMesh' and self.name and #levels == 1)
   local corners = 0
   for _, part in ipairs(levels[1]) do
-    assert(byName[part.material].class == 'Material' and #part.faces % 3 == 0)
+    assert(byName[part.material].class == 'Material' and #part.faces % 3 == 0 and #part.faces > 0)
     corners = corners + #part.faces
     for _, f in ipairs(part.faces) do assert(part.verts[f.v + 1] and part.uvs[f.u + 1] and part.normals[f.n + 1]) end
   end
@@ -375,7 +375,8 @@ function getMissionFilename() return mission or '' end
 function log(level, tag, msg) events[#events + 1] = level .. ' ' .. msg end
 function ui_message() end
 VariableRegistry = { get = function(name, default) return name == '$fps::waitForGPU' and 61.4 or default end }
-guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data else lastTracks = data end end }
+panels = {}
+guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data elseif name == 'EndlessSummerPanel' then panels[#panels + 1] = data.hidden else lastTracks = data end end }
 function jsonReadFile(p) return files[p] end
 local function deep(t) if type(t) ~= 'table' then return t end local c = {} for k, v in pairs(t) do c[k] = deep(v) end return c end
 function jsonWriteFile(p, t) files[p] = deep(t) end
@@ -593,6 +594,14 @@ COAST_SHAPES = {'aspen': ['small_c', 'forest_b', 'bush_b'], 'beech': ['small_c',
 
 def shape_bytes(names):
     return b'\x93\x00\xff' + b''.join(bytes([0xa0 + len(n)]) + n.encode() + b'\x00\x01' for n in ['trunk_and_bark', *names]) + b'\xfe' * 9
+
+
+# What each of the eight bridges must be made of, its road first
+ROADS = ('sea_road', 'race_road', 'royal_road', 'street', 'road', 'plank', 'night_road', 'slab')
+WALLS = ('stone', 'white', 'red', 'wood', 'marble', 'plaster', 'brick', 'block', 'terra')
+DESIGNS = {1: ('sea_road', 'sea', 'plaster', 'terra', 'bloom'), 2: ('race_road', 'race', 'rubber', 'board'), 3: ('royal_road', 'royal', 'marble', 'gold'),
+           4: ('street', 'balus', 'stone', 'block', 'bloom'), 5: ('road', 'brick', 'stone', 'bloom'), 6: ('plank', 'wood', 'rope'),
+           7: ('night_road', 'tech', 'neon', 'pink'), 8: ('slab', 'lattice', 'red', 'paper')}
 
 
 class ModTest(unittest.TestCase):
@@ -1527,7 +1536,6 @@ class ModTest(unittest.TestCase):
         self.assertGreater(g.ours('ProceduralMesh'), 0)
         info = self.state().bridgeInfo
         s = g.span
-        roads, walls = ('road', 'race_road', 'lane', 'street', 'stone'), ('stone', 'red', 'white')
         self.assertAlmostEqual(info.length, s.long, delta=5) # a low end without walls could be any road
         inner = s.half - (s.foot or 0) - 0.2
         for i in range(60):
@@ -1536,7 +1544,7 @@ class ModTest(unittest.TestCase):
                 continue
             for part in (-1, -0.6, -0.1, 0.4, 0.9):
                 x, y = g.spanPoint(a, part * inner)
-                old, new = g.spanTop(x, y), g.overlay(x, y, *roads)
+                old, new = g.spanTop(x, y), g.overlay(x, y, *ROADS) or g.overlay(x, y, 'stone', 'wood')
                 if not new and s.wall == 0 and a < 8 and abs(part) == 1:
                     continue # beside the first wall
                 self.assertIsNotNone(new, f'no road at {a:.0f} m, {part * inner:.1f} m from the middle')
@@ -1544,7 +1552,7 @@ class ModTest(unittest.TestCase):
             if s.wall > 0.3 and s.open < a < s.long - s.open:
                 for way in (-1, 1): # the old wall is inside the new one
                     x, y = g.spanPoint(a, way * (s.half + s.thick * 0.5))
-                    self.assertGreater(g.overlay(x, y, *walls), g.spanTop(x, y, True) + s.wall)
+                    self.assertGreater(g.overlay(x, y, *WALLS), g.spanTop(x, y, True) + s.wall)
         return info
 
     def state(self):
@@ -1559,28 +1567,29 @@ class ModTest(unittest.TestCase):
         self.set('enabled', True)
         self.settle()
         info = self.look()
-        self.assertEqual(info.towers, 2)
         self.assertGreater(info.lamps, 10)
         self.assertIn(('Bridge', False), self.steps())
-        old = self.lua.eval('function() local out = {} for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do out[p.material] = true end end return out end')
-        self.assertIn('endlessSummer_bridge_red', list(old().keys()))
-        self.assertEqual((info.arches, info.gates), (0, 0))
-        for design, has, lacks, counts in ((2, ('race_road', 'race', 'fence', 'board', 'red'), ('road', 'white', 'block'), (0, 0, 4)),
-                                           (3, ('lane', 'white', 'bloom'), ('race', 'red', 'fence'), (0, 2, 0)), (4, ('street', 'balus', 'block', 'bloom'), ('red', 'white', 'race'), (0, 16, 0))):
+        used = self.lua.eval('function() local out = {} for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do out[p.material] = true end end return out end')
+        kinds = set()
+        for design, (road, *own) in DESIGNS.items():
             self.set('bridge', design)
             self.settle()
             info = self.look()
-            self.assertEqual((info.towers, info.arches, info.gates), counts)
-            names = [n.replace('endlessSummer_bridge_', '') for n in old().keys()]
-            for name in has:
+            self.assertGreater(info.lamps, 10)
+            self.assertEqual(info.arches > 0, design in (1, 3, 4, 5))
+            names = {n.replace('endlessSummer_bridge_', '') for n in used().keys()}
+            for name in (road, *own):
                 self.assertIn(name, names)
-            for name in lacks:
-                self.assertNotIn(name, names)
+            for other, (its_road, *_) in DESIGNS.items():
+                if other != design:
+                    self.assertNotIn(its_road, names)
+            kinds.add(frozenset(names))
+        self.assertEqual(len(kinds), len(DESIGNS))
         collision = g.calls.collision
         self.set('bridge', 0)
         self.settle()
         self.assertEqual(g.ours('ProceduralMesh'), 0)
-        self.assertEqual(g.calls.collision, collision + 1) # else the towers would stand there unseen
+        self.assertEqual(g.calls.collision, collision + 1) # else its walls would stand there unseen
         self.set('bridge', 3)
         self.settle()
         self.look()
@@ -1598,7 +1607,7 @@ class ModTest(unittest.TestCase):
             'a lower picture': dict(picture=0.05), 'a short one': dict(long=40, z='function(s) return 14 + s * 0.1 end'),
             'a ramp': dict(z='function(s) return 10.4 + s * 0.12 end', long=200),
         }.items():
-            for design, at in ((1, 15), (1, 0.6 * shape.get('long', 320)), (2, 15), (3, 15), (4, 15)):
+            for design, at in ((4, 0.6 * shape.get('long', 320)), *((n, 15) for n in DESIGNS)):
                 with self.subTest(name, at=at, design=design):
                     self.start()
                     text = ', '.join(f'{k} = {v}' for k, v in shape.items())
@@ -1609,8 +1618,23 @@ class ModTest(unittest.TestCase):
                     self.set('enabled', True)
                     self.settle()
                     info = self.look()
-                    self.assertEqual(info.towers, 0 if name == 'a short one' or design > 1 else 1 if name == 'a ramp' else 2)
-                    self.assertGreater(info.arches + info.gates + info.towers, 0 if name != 'a short one' or design > 1 else -1)
+                    self.assertGreater(info.lamps, 0)
+
+    def test_the_walls_are_as_high_as_the_stone_one(self):
+        height = None
+        for design in (4, 1, 2, 3, 5, 6, 7, 8):
+            with self.subTest(design=design):
+                self.bridge()
+                self.set('bridge', design)
+                self.set('enabled', True)
+                self.settle()
+                g = self.lua.globals()
+                s, tops = g.span, []
+                for i in range(40):  # between the posts, where nothing stands on the wall
+                    x, y = g.spanPoint(104 + 0.05 + i * 0.1, s.half + s.thick * 0.5)
+                    tops.append(g.overlay(x, y, *WALLS) - g.spanTop(x, y, True))
+                height = height or min(tops)  # of the stone one, the first here
+                self.assertAlmostEqual(min(tops), height, delta=0.03)
 
     def test_no_bridge_under_the_car(self):
         self.start()
@@ -1640,6 +1664,36 @@ class ModTest(unittest.TestCase):
         self.set('bridge', 1)
         self.settle()
         self.look()
+
+    def test_numpad_5_hides_the_panel(self):
+        actions = json.loads((MOD / 'lua/ge/extensions/core/input/actions/endlessSummer.json').read_text())
+        keys = json.loads((MOD / 'settings/inputmaps/keyboard_endlessSummer.json').read_text())
+        self.assertEqual(keys, {'bindings': [{'control': 'numpad5', 'action': 'endlessSummer_panel'}]})
+        press = actions['endlessSummer_panel']['onDown']
+        self.start()
+        g = self.lua.globals()
+        g.M.requestState()
+        self.assertFalse(self.state().hidden)
+        self.lua.execute('extensions = extensions or {} extensions.endlessSummer = M')
+        self.lua.execute(press)
+        self.assertEqual(list(g.panels.values()), [True])
+        g.M.requestState()
+        self.assertTrue(self.state().hidden)  # a panel that is loaded again stays away
+        self.lua.execute(press)
+        self.assertEqual(list(g.panels.values()), [True, False])
+        g.M.requestState()
+        self.assertFalse(self.state().hidden)
+        self.assertFalse(any('hidden' in dict(v.items()) for k, v in g.files.items() if k.startswith('settings/')))
+        # the key is asked before the game's own, once
+        self.lua.execute('''pushes, pops = 0, 0
+            local map = createObject('ActionMap', 'EndlessSummerActionMap')
+            function map:pushFirst() pushes = pushes + 1 end
+            function map:pop() pops = pops + 1 end''')
+        g.frames(400)
+        self.assertEqual((g.pushes, g.pops), (1, 0))
+        g.M.onSerialize()
+        self.assertEqual((g.pushes, g.pops), (1, 1))
+        self.assertEqual(g.errors(), '')
 
     def test_the_bridge_is_remembered(self):
         self.bridge()
@@ -1692,7 +1746,7 @@ class ModTest(unittest.TestCase):
 
     def test_the_road_stays_free_for_cars(self):
         """No design puts anything in the way of a car, between the walls and up to 4.5 m high"""
-        for design in (1, 2, 3, 4):
+        for design in DESIGNS:
             with self.subTest(design=design):
                 self.bridge()
                 self.set('bridge', design)
@@ -1741,7 +1795,7 @@ class ModTest(unittest.TestCase):
         self.assertTrue(4 < g.ours('SpotLight') <= 14)
         self.assertNotEqual(glass.f.emissiveFactor, '0 0 0')
         shining = self.lua.eval('''function() local out = {} for _, o in pairs(objects) do if o.class == 'SpotLight' and o.f.isEnabled == 'true' then
-          local s, q = spanAt(o.at.x, o.at.y) out[#out + 1] = s assert(math.abs(q) < 8 and o.at.z > spanTop(o.at.x, o.at.y, true) or s < 2 or s > 318) end end return out end''')
+          local s, q = spanAt(o.at.x, o.at.y) out[#out + 1] = s assert(s < 2 or s > 318 or math.abs(q) < 8 and o.at.z > spanTop(o.at.x, o.at.y, true)) end end return out end''')
         near = list(shining().values())
         self.assertTrue(near and max(abs(s - 100) for s in near) < 170)
         self.lua.execute('carOnSpan(300, 0) frames(40)')  # they come along

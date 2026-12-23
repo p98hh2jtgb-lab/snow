@@ -1,50 +1,147 @@
-<div class="endless-summer" ng-class="{autumn: s.season === 2}">
+<div class="endless-summer" ng-class="{autumn: s.season === 2, gone: hidden}">
   <style>
-    .endless-summer { box-sizing: border-box; width: 100%; height: 100%; padding: 10px 12px; overflow-y: auto; color: #fff; background: rgba(18, 26, 16, 0.86); font: 14px/1.3 "Open Sans", sans-serif; }
-    .endless-summer button { width: 100%; min-height: 28px; padding: 2px 6px; border: 0; color: #fff; background: rgba(255, 255, 255, 0.12); font: inherit; cursor: pointer; }
-    .endless-summer button:hover { background: rgba(255, 255, 255, 0.22); }
-    .endless-summer button.on { color: #14200c; background: #a5d15a; }
-    .endless-summer.autumn button.on { color: #2a1804; background: #f0b43c; }
-    .endless-summer .main { min-height: 36px; margin-bottom: 6px; font-weight: 700; }
-    .endless-summer label { display: flex; justify-content: space-between; align-items: center; margin: 0; min-height: 25px; cursor: pointer; }
-    .endless-summer input { width: 18px; height: 18px; margin: 0; }
-    .endless-summer .levels { display: flex; flex-wrap: wrap; gap: 3px; margin: 2px 0 6px; }
-    .endless-summer .levels button { flex: 1 1 auto; width: auto; padding: 2px 4px; }
-    .endless-summer .info { margin-bottom: 6px; font-size: 12px; opacity: 0.8; }
-    .endless-summer .kept { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .endless-summer .kept button { width: auto; min-height: 22px; font-size: 12px; }
-    .endless-summer .steps { margin-bottom: 6px; font-size: 12px; }
-    .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; }
-    .endless-summer .steps .bad { color: #ffb4a0; }
-    .endless-summer .steps .version { margin-top: 4px; opacity: 0.6; }
-    .endless-summer .error { margin-bottom: 6px; color: #ffb4a0; word-break: break-word; }
+    .endless-summer { --accent: #b9e35c; --ink: #17230a; box-sizing: border-box; display: flex; width: 100%; height: 100%; color: #f3f5f0; font: 13px/1.35 "Open Sans", "Segoe UI", sans-serif; }
+    .endless-summer.autumn { --accent: #ffb648; --ink: #2c1a02; }
+    .endless-summer.gone { display: none !important; }
+    .endless-summer *, .endless-summer *::before { box-sizing: border-box; }
+    .endless-summer svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .endless-summer .card { display: flex; flex-direction: column; align-self: flex-start; width: 100%; max-height: 100%; overflow: hidden; background: linear-gradient(170deg, rgba(27, 34, 30, 0.94), rgba(13, 16, 16, 0.94)); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; }
+    .endless-summer button { margin: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; cursor: pointer; }
+    .endless-summer button:focus-visible, .endless-summer label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    .endless-summer .head { display: flex; align-items: center; gap: 9px; padding: 11px 12px 9px; }
+    .endless-summer .badge { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--ink); background: var(--accent); }
+    .endless-summer .name { flex: 1; min-width: 0; }
+    .endless-summer .name b { display: block; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .endless-summer .name span { display: block; font-size: 11px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .endless-summer .busy { height: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
+    .endless-summer .busy i { display: block; width: 35%; height: 100%; background: var(--accent); animation: es-run 1.1s linear infinite; }
+    @keyframes es-run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+    .endless-summer .tabs { display: flex; flex: none; gap: 2px; padding: 0 8px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+    .endless-summer .tabs button { position: relative; flex: 1 1 0; min-width: 0; padding: 6px 0 5px; border-radius: 9px; font-size: 10.5px; opacity: 0.62; }
+    .endless-summer .tabs button svg { margin: 0 auto 3px; }
+    .endless-summer .tabs button:hover { opacity: 1; background: rgba(255, 255, 255, 0.06); }
+    .endless-summer .tabs button.on { opacity: 1; color: var(--accent); background: rgba(255, 255, 255, 0.09); }
+    .endless-summer .tabs .dot { position: absolute; top: 5px; right: 22%; width: 7px; height: 7px; border-radius: 50%; background: #ff7a5c; }
+
+    .endless-summer .page { flex: 1 1 auto; min-height: 0; padding: 10px 12px 12px; overflow-y: auto; }
+    .endless-summer h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: inherit; opacity: 0.6; }
+    .endless-summer .page > :first-child > h4:first-child { margin-top: 0; }
+    .endless-summer .note { margin: 6px 0 0; font-size: 11.5px; opacity: 0.72; }
+    .endless-summer .bad { margin: 0 0 8px; padding: 7px 9px; border-radius: 9px; font-size: 12px; color: #ffd0c4; background: rgba(255, 92, 60, 0.18); word-break: break-word; }
+
+    .endless-summer .choice { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); }
+    .endless-summer .choice button { flex: 1 1 auto; min-width: 0; min-height: 27px; padding: 2px 4px; border-radius: 8px; font-size: 12px; }
+    .endless-summer .choice button:hover { background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .choice button.on { font-weight: 700; color: var(--ink); background: var(--accent); }
+
+    .endless-summer label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 31px; margin: 0; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+    .endless-summer label + label { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+    .endless-summer input { flex: none; appearance: none; -webkit-appearance: none; position: relative; width: 34px; height: 20px; margin: 0; border: 0; border-radius: 10px; outline: none; background: rgba(255, 255, 255, 0.2); cursor: pointer; transition: background 0.15s; }
+    .endless-summer input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+    .endless-summer input:checked { background: var(--accent); }
+    .endless-summer input:checked::before { transform: translateX(14px); background: var(--ink); }
+
+    .endless-summer .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 7px; }
+    .endless-summer .grid button { position: relative; overflow: hidden; border-radius: 10px; text-align: left; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+    .endless-summer .grid button:hover { background: rgba(255, 255, 255, 0.16); }
+    .endless-summer .grid button::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: 10px; pointer-events: none; }
+    .endless-summer .grid button.on::after { box-shadow: inset 0 0 0 2px var(--accent); }
+    .endless-summer .grid .pic { display: block; width: 100%; height: 62px; background-position: center; background-size: cover; }
+    .endless-summer .grid .cap { display: block; padding: 4px 8px 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .endless-summer .grid .on .cap { font-weight: 700; color: var(--accent); }
+    .endless-summer .summer-pic { display: grid; place-items: center; color: #fff7c9; background: linear-gradient(#5cb8ee, #bfe6f3 55%, #7fb63c 56%, #4e8a28); }
+    .endless-summer .autumn-pic { display: grid; place-items: center; color: #fff0c4; background: linear-gradient(#e8a558, #f6dca4 55%, #c9822a 56%, #8c4a1c); }
+    .endless-summer .grid .pic svg { width: 28px; height: 28px; }
+
+    .endless-summer .wide { width: 100%; min-height: 32px; margin-top: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .wide:hover, .endless-summer .small:hover, .endless-summer .key:hover { background: rgba(255, 255, 255, 0.2); }
+    .endless-summer .key { flex: none; padding: 3px 5px 2px; border-radius: 8px; font-size: 9.5px; line-height: 1.2; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .key svg { width: 15px; height: 15px; margin: 0 auto; }
+    .endless-summer .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; }
+    .endless-summer .small { flex: none; padding: 3px 9px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
+    .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
+    .endless-summer .steps .off { color: #ffb4a0; }
   </style>
-  <div ng-if="!s">Loading…</div>
-  <div ng-if="s">
-    <button class="main" ng-class="{on: s.enabled}" ng-click="set('enabled', !s.enabled)">{{ s.season === 2 ? 'Autumn' : 'Summer' }} is {{ s.enabled ? 'ON' : 'OFF' }}</button>
-    <div class="levels"><button ng-repeat="v in seasons" ng-class="{on: s.season === v.id}" ng-click="set('season', v.id)">{{ v.name }}</button></div>
-    <div class="error" ng-if="s.error">{{ s.error }}</div>
-    <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
-    <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} {{ s.season === 2 ? 'golden' : 'green' }} grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} {{ s.season === 2 ? 'trees' : 'palms' }} and bushes, {{ s.counts.oldTrees }} old trees out</div>
-    <div class="error" ng-if="s.enabled && !s.busy && s.season === 2 && s.green">{{ s.green }} kinds of trees stayed green</div>
-    <div class="info" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</div>
-    <div class="info" ng-if="s.enabled && !s.busy && s.water">Rivers and water: {{ s.counts.water || 'none on this map' }}{{ s.water === 4 && s.counts.water ? ' of lava, cars explode in it' : '' }}</div>
-    <div class="info" ng-if="s.enabled && s.bridge && s.bridgeInfo">Bridge: {{ s.bridgeInfo.length }} m long, {{ s.bridgeInfo.towers ? s.bridgeInfo.towers + ' towers, ' : '' }}{{ s.bridgeInfo.arches ? s.bridgeInfo.arches + ' arches, ' : '' }}{{ s.bridgeInfo.gates ? s.bridgeInfo.gates + ' gates, ' : '' }}{{ s.bridgeInfo.lamps }} lamps</div>
-    <div class="error" ng-if="s.bridgeProblem">{{ s.bridgeProblem }}</div>
-    <div class="info kept" ng-if="s.keep && s.placed.count"><span>Bridges you placed: {{ s.placed.count }} {{ s.placed.count === 1 ? 'piece' : 'pieces' }} remembered{{ s.placed.restored ? ', ' + s.placed.restored + ' put back' : '' }}</span><button ng-click="forget()">Forget</button></div>
-    <div class="error" ng-if="s.keep && s.placed.problem">{{ s.placed.problem }}</div>
-    <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
-    <div class="steps">
-      <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
-      <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
-      <div class="info" ng-if="t && s.enabled && s.tracks">Tracks: {{ t.prints }} fresh, {{ t.roads }} old, {{ t.ms.toFixed(2) }} ms ({{ t.lay.toFixed(2) }} + {{ t.road.toFixed(2) }})</div>
-      <div class="version">Endless Summer {{ s.version }}</div>
+
+  <div class="card">
+    <div class="head">
+      <span class="badge">
+        <svg viewBox="0 0 24 24" ng-if="!s || s.season !== 2"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7"/></svg>
+        <svg viewBox="0 0 24 24" ng-if="s.season === 2"><path d="M5 19C4 9 10 4 20 4c0 10-5 16-15 15zM5 19c3-5 6-8 10-10"/></svg>
+      </span>
+      <div class="name"><b>Endless Summer</b><span>{{ status() }}</span></div>
+      <button class="key" ng-click="hide()" title="Hides the panel. Numpad 5 brings it back."><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2M4 20L20 4"/></svg>Num 5</button>
+      <input type="checkbox" ng-if="s" ng-checked="s.enabled" ng-click="set('enabled', !s.enabled)" title="On or off">
     </div>
-    <label ng-repeat="w in switches" ng-if="shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
-    <div ng-repeat="v in sliders">
-      <div>{{ label(v) }}</div>
-      <div class="levels"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
+    <div class="busy" ng-if="s.busy"><i></i></div>
+
+    <div class="tabs" ng-if="s">
+      <button ng-repeat="p in pages" ng-class="{on: view.page === p.id}" ng-click="view.page = p.id">
+        <svg viewBox="0 0 24 24"><path ng-attr-d="{{ p.icon }}"/></svg>{{ p.name }}<i class="dot" ng-if="p.id === 'info' && trouble()"></i>
+      </button>
     </div>
-    <button ng-click="noon()">Set time to noon</button>
+
+    <div class="page" ng-if="s" ng-switch="view.page">
+      <div ng-switch-when="weather">
+        <h4>Season</h4>
+        <div class="grid">
+          <button ng-class="{on: s.season === 1}" ng-click="set('season', 1)"><span class="pic summer-pic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7"/></svg></span><span class="cap">Summer</span></button>
+          <button ng-class="{on: s.season === 2}" ng-click="set('season', 2)"><span class="pic autumn-pic"><svg viewBox="0 0 24 24"><path d="M5 19C4 9 10 4 20 4c0 10-5 16-15 15zM5 19c3-5 6-8 10-10"/></svg></span><span class="cap">Autumn</span></button>
+        </div>
+        <h4>Sky</h4>
+      </div>
+
+      <div ng-switch-when="bridges">
+        <h4>The bridge under my car</h4>
+        <div class="bad" ng-if="s.bridgeProblem">{{ s.bridgeProblem }}</div>
+        <div class="grid">
+          <button ng-repeat="b in bridges" ng-class="{on: s.bridge === b.id}" ng-click="set('bridge', b.id)"><span class="pic" ng-style="b.style"></span><span class="cap">{{ b.name }}</span></button>
+        </div>
+        <button class="wide" ng-click="set('bridge', 0)" ng-disabled="!s.bridge">{{ s.bridge ? 'Back to how it was' : 'It is as it was' }}</button>
+        <p class="note" ng-if="s.enabled && s.bridge && s.bridgeInfo">{{ s.bridgeInfo.length }} m long, {{ s.bridgeInfo.arches ? s.bridgeInfo.arches + ' arches, ' : '' }}{{ s.bridgeInfo.lamps }} lamps</p>
+        <p class="note" ng-if="!s.enabled">Turn the mod on to see the bridge.</p>
+        <h4>Bridges I placed</h4>
+      </div>
+      <div ng-switch-when="info">
+        <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
+        <div class="bad" ng-if="s.error">{{ s.error }}</div>
+        <h4>Frames per second</h4>
+        <div class="steps">
+          <div ng-repeat="f in s.steps" ng-class="{off: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }}{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
+          <div ng-if="!s.steps.length"><span>Nothing measured yet</span></div>
+        </div>
+      </div>
+
+      <div ng-repeat="v in sliders" ng-if="v.page === view.page">
+        <h4>{{ label(v) }}</h4>
+        <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
+      </div>
+      <h4 ng-if="view.page === 'nature' || view.page === 'roads'">{{ view.page === 'roads' ? 'Tracks' : 'Details' }}</h4>
+      <label ng-repeat="w in switches" ng-if="w.page === view.page && shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
+
+      <button class="wide" ng-if="view.page === 'weather'" ng-click="noon()">Set time to noon</button>
+
+      <div ng-if="view.page === 'bridges' && s.keep">
+        <div class="row" ng-if="s.placed.count"><span>{{ s.placed.count }} {{ s.placed.count === 1 ? 'piece' : 'pieces' }} remembered{{ s.placed.restored ? ', ' + s.placed.restored + ' put back' : '' }}</span><button class="small" ng-click="forget()">Forget</button></div>
+        <div class="bad" ng-if="s.placed.problem">{{ s.placed.problem }}</div>
+      </div>
+
+      <div ng-if="view.page === 'info'">
+        <h4>On this map</h4>
+        <div class="steps" ng-if="s.enabled && !s.busy">
+          <div><span>Grounds, {{ s.season === 2 ? 'golden' : 'green' }}</span><span>{{ s.counts.terrain }} ({{ s.counts.grass }} leafy)</span></div>
+          <div><span>{{ s.season === 2 ? 'Trees' : 'Palms' }} and bushes</span><span>{{ s.counts.jungle }}</span></div>
+          <div><span>Old trees out</span><span>{{ s.counts.oldTrees }}</span></div>
+          <div ng-if="s.season === 2 && s.green"><span>Kinds of trees still green</span><span>{{ s.green }}</span></div>
+          <div ng-if="s.water"><span>Rivers and water{{ s.water === 4 && s.counts.water ? ' (lava)' : '' }}</span><span>{{ s.counts.water || 'none' }}</span></div>
+          <div ng-if="t && s.tracks"><span>Tyre tracks</span><span>{{ t.prints }} + {{ t.roads }}, {{ t.ms.toFixed(2) }} ms</span></div>
+        </div>
+        <p class="note" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</p>
+        <p class="note" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></p>
+        <p class="note">Version {{ s.version }}</p>
+      </div>
+    </div>
   </div>
 </div>

@@ -415,10 +415,10 @@ def autumn():
     falling_leaves()
 
 
-def bridge_picture(arr, name, kind, size=1024, step=1):
+def bridge_picture(arr, name, kind, size=1024, step=1, tall=None):
     """`step` 4: only every fourth shade, which nobody sees in rough stone, but the file is half as big"""
     img = Image.fromarray(np.clip(np.round(arr / step) * step + 0.5, 0, 255).astype(np.uint8), 'RGB')
-    img.resize((size, size), Image.LANCZOS).save(BRIDGE / f'es_bridge_{name}.{kind}.png', optimize=True)
+    img.resize((size, tall or size), Image.LANCZOS).save(BRIDGE / f'es_bridge_{name}.{kind}.png', optimize=True)
 
 
 def bridge():
@@ -439,7 +439,7 @@ def bridge():
         road = road * (1 - line[..., None]) + np.array(colour, float) * (0.94 + 0.04 * grain[..., None]) * line[..., None]
         height = height * (1 - 0.7 * line)
     bridge_picture(road, 'road_b', 'color', step=4)
-    bridge_picture(normals(height), 'road_nm', 'normal', step=4)
+    bridge_picture(normals(height), 'road_nm', 'normal', step=8)
 
     # light stone, 2 m long. Round v = 0 a wall from top to bottom with a sunk panel, round v = 0.5 plain
     def smooth(d, soft):
@@ -458,27 +458,14 @@ def bridge():
     bridge_picture(stone, 'stone_b', 'color', step=4)
     bridge_picture(normals(gaussian_filter(height, 1, mode='wrap')), 'stone_nm', 'normal', step=4)
 
-    # painted steel: rivets along both edges, three grooves in the middle, a seam. u = 0.2, v = 0.5 stays plain
-    height, shade = np.zeros((N, N)), np.zeros((N, N))
-    for ru in (0.06, 0.94):
-        for k in range(8):
-            d = np.hypot(u - ru, (v - (k + 0.5) / 8 + 0.5) % 1 - 0.5)
-            height += 7 * np.sqrt(np.clip(1 - (d / 0.016) ** 2, 0, 1))
-            shade -= 0.16 * np.exp(-((d - 0.019) / 0.006) ** 2)
-    for m in (0.36, 0.5, 0.64):
-        groove = smooth(0.036 - np.abs(u - m), 0.016)
-        height -= 6 * groove
-        shade -= 0.17 * groove
-    seam = smooth(0.003 - np.minimum(v, 1 - v), 0.004)
-    height -= 4 * seam
-    shade -= 0.25 * seam
-    dirt = 0.02 * noise(20) + 0.012 * noise(2)
-    for name, colour in (('red', (186, 50, 28)), ('white', (229, 226, 214))):
-        bridge_picture(np.array(colour, float) * (1 + shade + dirt)[..., None], f'steel_{name}_b', 'color', 512)
-    bridge_picture(normals(gaussian_filter(height, 1.2, mode='wrap')), 'steel_nm', 'normal', 512)
     race_bridge()
     stone_bridge()
-    arch_bridge()
+    sea_bridge()
+    royal_bridge()
+    brick_bridge()
+    timber_bridge()
+    night_bridge()
+    garden_bridge()
 
 
 def line_at(u, middle, wide):
@@ -491,7 +478,7 @@ def paint(picture, where, colour, grain):
 
 
 def race_bridge():
-    """The race track: a road with kerbs, barriers with arrows, a chequered board, a board of lights, flags, a fence"""
+    """The race track: a road with kerbs, barriers with arrows, chequers, a board of lights, flags"""
     v, u = np.mgrid[0:N, 0:N] / N
     grain = noise(0.8)
     rubber = sum(np.exp(-((u - m) / 0.055) ** 2) for m in (0.3, 0.42, 0.58, 0.7))
@@ -545,17 +532,6 @@ def race_bridge():
     race = Image.fromarray(np.clip(race + 0.5, 0, 255).astype(np.uint8), 'RGB').quantize(128, dither=Image.Dither.NONE).convert('RGB')
     race.save(BRIDGE / 'es_bridge_race_b.color.png', optimize=True)
 
-    # a wire fence, half a metre of it
-    img = Image.new('L', (1024, 1024), 0)
-    d = ImageDraw.Draw(img)
-    for k in range(-8, 17):
-        x = k * 128
-        for lean in (1024, -1024):
-            d.line((x, 0, x + lean, 1024), fill=255, width=17)
-    wire = img.resize((256, 256), Image.LANCZOS)
-    wire.save(BRIDGE / 'es_bridge_fence_o.data.png', optimize=True)
-    Image.new('RGB', (256, 256), (150, 154, 158)).save(BRIDGE / 'es_bridge_fence_b.color.png', optimize=True)
-
 
 def stone_bridge():
     """The old town: a street of small stones and a balustrade"""
@@ -579,7 +555,7 @@ def stone_bridge():
     dash = line_at(u, 0.5, 0.013) * (np.abs((v * 2) % 1 - 0.5) < 0.24)     # a broken line of white stones
     street = street * (1 - 0.9 * dash[..., None]) + np.dstack([(214 + 6 * tones) * (0.5 + 0.5 * dome)] * 3) * 0.9 * dash[..., None]
     bridge_picture(street, 'street_b', 'color', step=4)
-    bridge_picture(normals(gaussian_filter(height, 0.7, mode='wrap')), 'street_nm', 'normal', step=4)
+    bridge_picture(normals(gaussian_filter(height, 0.7, mode='wrap')), 'street_nm', 'normal', step=8)
 
     # 2 m of balustrade, from its foot to its rail
     w = np.abs(v - 0.5) * 2                                              # 0 in the middle, 1 at the top and the foot
@@ -609,13 +585,14 @@ def stone_bridge():
     tone = (1 + 0.075 * tones + 0.045 * noise(1) + 0.05 * rough + 0.06 * noise(45)) * (0.55 + 0.45 * block)
     wall = np.dstack((192 + 5 * warm, 178 + 2 * warm, 152 - 5 * warm)) * tone[..., None]
     bridge_picture(wall, 'block_b', 'color', step=4)
-    bridge_picture(normals(gaussian_filter(7 * block + 2.2 * rough + 0.7 * noise(1.5), 0.8, mode='wrap')), 'block_nm', 'normal', step=4)
+    bridge_picture(normals(gaussian_filter(7 * block + 2.2 * rough + 0.7 * noise(1.5), 0.8, mode='wrap')), 'block_nm', 'normal', step=8)
 
-    # flowers: two round bunches, red and pink with white, violet with yellow. No side is up, so they can hang any way.
+    # flowers: four round bunches: red and pink, violet and yellow, cherry blossoms, daisies. No side is up, so they can hang any way.
     big = 1024
-    colour, mask = Image.new('RGB', (2 * big, big), (52, 84, 34)), Image.new('L', (2 * big, big), 0)
+    colour, mask = Image.new('RGB', (4 * big, big), (52, 84, 34)), Image.new('L', (4 * big, big), 0)
     d, m = ImageDraw.Draw(colour), ImageDraw.Draw(mask)
-    for b, petals in enumerate(([(206, 28, 40), (226, 52, 84), (238, 120, 150), (244, 236, 232)], [(126, 74, 176), (164, 112, 206), (240, 236, 240), (238, 192, 64)])):
+    for b, petals in enumerate(([(206, 28, 40), (226, 52, 84), (238, 120, 150), (244, 236, 232)], [(126, 74, 176), (164, 112, 206), (240, 236, 240), (238, 192, 64)],
+                                [(246, 176, 200), (250, 206, 220), (240, 148, 182), (252, 232, 238)], [(250, 248, 240), (246, 244, 232), (250, 214, 70), (248, 236, 170)])):
         spots = []
         for _ in range(620):
             a, q = random.uniform(0, math.tau), big * 0.43 * math.sqrt(random.random()) * random.uniform(0.86, 1.06)
@@ -629,30 +606,211 @@ def stone_bridge():
             g = random.uniform(0.55, 1.15) * (0.7 + 0.4 * i / 620)
             d.polygon(leaf, fill=tuple(int(min(255, k * g)) for k in (74, 122, 44)))
             m.polygon(leaf, fill=255)
-        for i in range(150):
+        for i in range(330 if b == 2 else 150):  # a cherry tree in bloom has hardly a leaf
             x, y, a, q = random.choice(spots)
             r = random.uniform(22, 38)
             x, y = min(max(x, b * big + r + 6), (b + 1) * big - r - 6), min(max(y, r + 6), big - r - 6)
             c = random.choice(petals)
             g = random.uniform(0.8, 1.08)
             flower(d, m, x, y, r, tuple(int(min(255, k * g)) for k in c), (244, 206, 84), 5)
-    colour.resize((N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_b.color.png', optimize=True)
-    mask.resize((N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_o.data.png', optimize=True)
+    colour.resize((2 * N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_b.color.png', optimize=True)
+    mask.resize((2 * N, N // 2), Image.LANCZOS).save(BRIDGE / 'es_bridge_bloom_o.data.png', optimize=True)
 
 
-def arch_bridge():
-    """The road of the white bridge: smooth asphalt, white lines, a green-blue lane for bicycles along both sides"""
+def edges_of(cells, count_u, count_v, shift):
+    """Tiles in rows, every row moved by `shift`: distance to the next joint in shares of a tile, and the tile's own two random numbers"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    r = np.floor(v * count_v).astype(int)
+    x = u * count_u + shift[r % len(shift)]
+    c = np.floor(x).astype(int) % count_u
+    fx, fy = x % 1, (v * count_v) % 1
+    a, b = (cells.normal(0, 1, (count_v, count_u))[r, c] for _ in range(2))
+    return np.minimum(fx, 1 - fx), np.minimum(fy, 1 - fy), a, b
+
+
+def streaks(across, along):
+    """Tileable noise that runs along u, like the grain of wood"""
+    n = gaussian_filter(rng.standard_normal((N, N)), (across, along), mode='wrap')
+    return (n - n.mean()) / n.std()
+
+
+def dashes(u, v, wide):
+    return line_at(u, 0.5, wide) * (np.abs((v * 2) % 1 - 0.5) < 0.25)
+
+
+def sea_bridge():
+    """By the sea: a white wall with a band of painted tiles, and a road of sand-coloured stones between rows of blue ones"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain, trowel = noise(0.9), noise(12)
+    wall = np.array((240, 238, 230), float) * (1 + 0.012 * grain + 0.022 * trowel)[..., None]
+    height = 1.6 * trowel + 0.3 * grain
+    w = np.abs(v - 0.5)
+    x, y = (u * 8) % 1 - 0.5, (v * 4 + 0.5) % 1 - 0.5             # one tile, a quarter of a metre
+    band = np.clip((0.125 - w) * N / 2 + 0.5, 0, 1)
+    r, a = np.hypot(x, y), np.arctan2(y, x)
+    soft = lambda d: np.clip(d * N / 8 + 0.5, 0, 1)
+    ink = np.maximum(soft(0.30 + 0.10 * np.cos(4 * a) - r) * soft(r - 0.2 - 0.07 * np.cos(4 * a)), soft(0.09 - r))
+    corner = np.hypot(0.5 - np.abs(x), 0.5 - np.abs(y))
+    ink = np.maximum(ink, soft(0.25 - corner) * soft(corner - 0.15))
+    yellow = soft(0.1 - corner)
+    joint = soft(0.018 - np.minimum(0.5 - np.abs(x), 0.5 - np.abs(y)))
+    tile = np.array((246, 247, 246), float) * np.ones((N, N, 1))
+    tile = paint(tile, ink, (24, 72, 158), grain)
+    tile = paint(tile, yellow, (240, 184, 52), grain)
+    tile = paint(tile, joint, (196, 198, 196), grain)
+    wall = wall * (1 - band[..., None]) + tile * band[..., None]
+    height = height * (1 - band) + (5 - 4 * joint) * band
+    edge = line_at(w, 0.143, 0.02)
+    wall = paint(wall, edge, (28, 84, 170), grain)
+    height = height + 5 * edge
+    bridge_picture(wall, 'sea_b', 'color', step=3, tall=512)
+    bridge_picture(normals(gaussian_filter(height, 1.1, mode='wrap')), 'sea_nm', 'normal', step=5, tall=512)
+
+    fx, fy, tones, warm = edges_of(rng, 26, 44, np.array([0, 0.5]))
+    away = np.minimum(fx * 1.1, fy)
+    stone = np.clip(away * 14, 0, 1)
+    tone = (1 + 0.055 * tones + 0.02 * noise(1) + 0.035 * noise(40)) * (0.62 + 0.38 * stone)
+    road = np.dstack((196 + 5 * warm, 176 + 2 * warm, 142 - 4 * warm)) * tone[..., None]
+    side = np.minimum(u, 1 - u)
+    row = np.floor(v * 44).astype(int)
+    blue = (side < 1 / 26) & (row % 2 == 0)
+    white = (side < 1 / 26) & (row % 2 == 1)
+    road = np.where(blue[..., None], np.array((30, 88, 170)) * tone[..., None], np.where(white[..., None], np.array((240, 238, 230)) * tone[..., None], road))
+    road = paint(road, dashes(u, v, 0.016) * (0.4 + 0.6 * stone), (244, 243, 238), grain)
+    bridge_picture(road, 'sea_road_b', 'color', step=5)
+
+
+def royal_bridge():
+    """The king's bridge: rings of white marble with golden roses, and a red road like a carpet"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain = noise(0.9)
+    w = np.abs(v - 0.5) * 2
+    rail = np.clip((w - 0.76) * 60, 0, 1)
+    ring, bulge = np.zeros((N, N)), np.zeros((N, N))
+    for shift in (0, 0.5):                                               # two rows of rings, one over the other
+        x, y = ((u * 4 + shift) % 1 - 0.5) / 2, (v - 0.5) * 1.0
+        r = np.abs(np.hypot(x, y) - (0.205 if shift else 0.215)) / 0.034
+        bulge = np.maximum(bulge, np.sqrt(np.clip(1 - r ** 2, 0, 1)) * (1 if shift else 0.86))
+        ring = np.maximum(ring, np.clip((1 - r) * 9 + 0.5, 0, 1))
+    x, y = ((u * 8) % 1 - 0.5) / 4, v - 0.5
+    r, a = np.hypot(x, y), np.arctan2(y, x)
+    rose = np.clip((0.052 + 0.011 * np.cos(6 * a) - r) * 260, 0, 1)
+    veins = np.exp(-(np.abs(noise(26) + 0.5 * noise(7)) / 0.05) ** 2)
+    marble = np.array((238, 236, 232), float) * (1 + 0.01 * grain - 0.10 * veins + 0.02 * noise(20))[..., None]
+    shade = (0.66 + 0.34 * bulge) * ring * (1 - rail) + rail
+    groove = np.maximum(line_at(w, 0.79, 0.014), line_at(w, 0.9, 0.05) * 0)
+    wall = marble * (np.maximum(shade, 0.17) * (1 - 0.3 * groove))[..., None]
+    gilt = np.maximum(rose, line_at(w, 0.875, 0.045))
+    gold = np.array((214, 160, 58), float) * (0.72 + 0.28 * np.clip(1 - r / 0.06, 0, 1) + 0.18 * (w > 0.8))[..., None]
+    wall = wall * (1 - gilt[..., None]) + gold * gilt[..., None]
+    bridge_picture(wall, 'royal_b', 'color', step=3, tall=512)
+    height = 22 * bulge * (1 - rail) + 26 * rail - 5 * groove + 24 * np.sqrt(np.clip(1 - (r / 0.06) ** 2, 0, 1)) * rose + 3 * line_at(w, 0.875, 0.045)
+    bridge_picture(normals(gaussian_filter(height, 1.3, mode='wrap')), 'royal_nm', 'normal', step=5, tall=512)
+
+    tone = 1 + 0.06 * grain + 0.03 * noise(30)
+    road = np.dstack((138 * tone, 34 * tone, 32 * tone))
+    side = np.minimum(u, 1 - u)
+    slab = np.clip((0.05 - side) * N + 0.5, 0, 1)
+    gap = np.maximum(line_at((v * 12) % 1, 0.5, 0.03), line_at(side, 0.05, 0.004))
+    pale = np.array((226, 222, 212), float) * (1 + 0.02 * grain - 0.4 * gap)[..., None]
+    road = road * (1 - slab[..., None]) + pale * slab[..., None]
+    road = paint(road, line_at(side, 0.066, 0.01), (222, 170, 66), grain)
+    road = paint(road, dashes(u, v, 0.014), (238, 234, 226), grain)
+    bridge_picture(road, 'royal_road_b', 'color', step=5)
+
+
+def brick_bridge():
+    """2 m of old red bricks"""
+    fx, fy, tones, warm = edges_of(rng, 9, 24, np.array([0, 0.5]))
+    away = np.minimum(fx * N / 9, fy * N / 24)
+    brick = np.clip((away - 3) / 3, 0, 1)
+    grain, rough = noise(1), noise(5)
+    tone = 1 + 0.12 * tones + 0.05 * grain + 0.05 * rough + 0.06 * noise(60)
+    clay = np.dstack((150 + 10 * warm, 66 + 5 * warm, 46 + 2 * warm)) * tone[..., None]
+    lime = np.array((178, 168, 150), float) * (0.9 + 0.05 * grain + 0.06 * rough)[..., None]
+    bridge_picture(clay * brick[..., None] + lime * (1 - brick[..., None]), 'brick_b', 'color', step=6)
+    bridge_picture(normals(gaussian_filter(6 * brick + 1.2 * rough + 0.6 * tones, 0.9, mode='wrap')), 'brick_nm', 'normal', step=8)
+
+
+def timber_bridge():
+    """Boards 2 m long and wide for walls and beams, and a road of planks"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain, wide, fine = streaks(2.2, 70), streaks(9, 160), streaks(0.8, 24)
+    fx, fy, tones, warm = edges_of(rng, 1, 8, np.array([0.13, 0.62, 0.35, 0.87, 0.02, 0.5, 0.24, 0.74]))
+    gap = np.clip((np.minimum(fx * N, fy * N / 8) - 1.5) / 3, 0, 1)
+    shift = np.array([0.13, 0.62, 0.35, 0.87, 0.02, 0.5, 0.24, 0.74])[np.floor(v * 8).astype(int)]
+    nail = np.zeros((N, N))
+    for off in (0.02, 0.98):
+        for at in (0.25, 0.75):
+            nail = np.maximum(nail, np.clip(1 - np.hypot(((u + shift) % 1 - off) * N, ((v * 8) % 1 - at) * N / 8) / 6, 0, 1) > 0.15)
+    tone = (1 + 0.11 * tones + 0.10 * grain + 0.07 * wide + 0.035 * fine) * (0.3 + 0.7 * gap)
+    wood = np.dstack((156 + 7 * warm, 106 + 3 * warm, 62 + warm)) * tone[..., None] * (1 - 0.6 * nail)[..., None]
+    bridge_picture(wood, 'wood_b', 'color', step=6)
+    bridge_picture(normals(gaussian_filter(8 * gap + 1.3 * grain + 0.5 * fine, 0.9, mode='wrap')), 'wood_nm', 'normal', step=8)
+
+    grain, fine = streaks(1.2, 60), streaks(0.7, 14)
+    fx, fy, tones, warm = edges_of(rng, 1, 48, np.zeros(1))
+    gap = np.clip((fy * N / 48 - 0.8) / 1.8, 0, 1)
+    worn = sum(np.exp(-((u - m) / 0.06) ** 2) for m in (0.22, 0.4, 0.6, 0.78))
+    bolt = np.max([line_at(u, m, 0.006) for m in (0.03, 0.27, 0.5, 0.73, 0.97)], axis=0) * (np.abs((v * 48) % 1 - 0.5) < 0.12)
+    tone = (1 + 0.13 * tones + 0.09 * grain + 0.04 * fine + 0.07 * worn) * (0.28 + 0.72 * gap)
+    road = np.dstack((146 + 6 * warm, 112 + 3 * warm, 76 + warm)) * tone[..., None] * (1 - 0.55 * bolt)[..., None]
+    bridge_picture(road, 'plank_b', 'color', step=6)
+    bridge_picture(normals(gaussian_filter(5 * gap + 0.8 * grain, 0.7, mode='wrap')), 'plank_nm', 'normal', step=8)
+
+
+def night_bridge():
+    """The bridge of light: white slabs cut like a diamond, and a black road with lines as blue as the lamps"""
     v, u = np.mgrid[0:N, 0:N] / N
     grain = noise(0.8)
-    tone = 60 + 5 * grain + 2 * noise(30)
-    road = np.dstack((tone, tone * 1.01, tone * 1.04))
-    edge = np.minimum(u, 1 - u)
-    lane = np.clip((0.12 - edge) * N + 0.5, 0, 1)
-    road = paint(road, lane * 0.9, (26, 116, 118), grain * 1.5)
-    worn = np.clip(0.95 + 0.04 * noise(3), 0.7, 1)
-    road = paint(road, line_at(edge, 0.127, 0.014) * worn, (232, 232, 228), grain)
-    road = paint(road, line_at(u, 0.5, 0.015) * (np.abs((v * 2) % 1 - 0.5) < 0.25) * worn, (232, 232, 228), grain)
-    bridge_picture(road, 'lane_b', 'color', step=4)
+    x, y = (u * 4) % 1, np.abs(v - 0.5) * 2
+    k = np.floor(u * 4).astype(int) % 2
+    up = np.where(k, x, 1 - x) > y                                       # triangles, each side lit in another way
+    tone = np.where(up, 0.98 - 0.10 * k, 0.86 + 0.08 * k)
+    joint = np.minimum(np.abs(np.where(k, x, 1 - x) - y) / 1.8 * N / 4, np.minimum(x, 1 - x) * N / 4)
+    tone = tone * (1 - 0.35 * np.clip(2.6 - joint, 0, 1))
+    tone = np.where(y > 0.9, 0.95, tone)
+    bridge_picture(np.array((226, 231, 236), float) * tone[..., None], 'tech_b', 'color', 512, step=2, tall=256)
+
+    side = np.minimum(u, 1 - u)
+    tone = 31 + 5 * grain + 2 * noise(30)
+    road = np.dstack((tone, tone * 1.04, tone * 1.14))
+    road = paint(road, line_at(side, 0.05, 0.016), (40, 200, 236), grain)
+    road = paint(road, line_at(side, 0.075, 0.006), (190, 90, 240), grain)
+    road = paint(road, dashes(u, v, 0.014), (226, 240, 246), grain)
+    bridge_picture(road, 'night_road_b', 'color', step=4)
+
+
+def garden_bridge():
+    """The bridge of a Japanese garden: a red frame round a paper wall, and a path of grey stones with moss between them"""
+    v, u = np.mgrid[0:N, 0:N] / N
+    grain = noise(0.9)
+    x, w = u * 2, np.abs(v - 0.5) * 2                                    # metres, and 0 in the middle, 1 at the rail and the foot
+    post = np.clip((0.07 - np.minimum(x % 1, 1 - x % 1)) * N / 2 + 0.5, 0, 1)
+    beam = np.clip((w - 0.7) * N / 2 + 0.5, 0, 1)
+    fx, fy = (x * 6) % 1, (v * 5) % 1                                    # slim bars before the paper
+    bars = np.maximum(line_at(np.minimum(fx, 1 - fx) / 6, 0, 0.018), line_at(np.minimum(fy, 1 - fy) / 5, 0, 0.018))
+    paper = np.array((240, 226, 192), float) * (1 + 0.012 * grain + 0.03 * noise(24))[..., None]
+    wall = paint(paper, bars, (112, 26, 18), grain)
+    frame = np.maximum(post, beam)
+    lacquer = np.array((190, 36, 22), float) * (1 + 0.015 * grain + 0.03 * noise(30))[..., None]
+    wall = wall * (1 - frame[..., None]) + lacquer * frame[..., None]
+    wall = paint(wall, line_at(w, 0.735, 0.03) * (1 - post), (216, 168, 70), grain)
+    bridge_picture(wall, 'lattice_b', 'color', step=3, tall=512)
+    height = 12 * frame + 4 * bars * (1 - frame) - 3 * line_at(w, 0.735, 0.03)
+    bridge_picture(normals(gaussian_filter(height, 1.6, mode='wrap')), 'lattice_nm', 'normal', step=5, tall=512)
+
+    fx, fy, tones, warm = edges_of(rng, 6, 12, np.array([0, 0.42, 0.18, 0.7, 0.3, 0.55]))
+    wobble = 1.8 * noise(9)
+    away = np.minimum(fx * N / 6, fy * N / 12) + wobble
+    slab = np.clip((away - 5) / 3, 0, 1)
+    rough = noise(4)
+    tone = (128 + 11 * tones + 5 * rough + 4 * grain + 5 * noise(40))
+    road = np.dstack((tone + 2 * warm, tone, tone - 3 - 2 * warm))
+    moss = np.dstack((82 + 9 * rough, 108 + 10 * rough, 48 + 5 * rough)) * (0.9 + 0.1 * grain)[..., None]
+    road = road * slab[..., None] + moss * (1 - slab[..., None])
+    bridge_picture(road, 'slab_b', 'color', step=5)
+    bridge_picture(normals(gaussian_filter(5 * slab + 0.9 * rough, 1, mode='wrap')), 'slab_nm', 'normal', step=8)
 
 
 def icon():

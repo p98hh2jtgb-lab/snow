@@ -4,15 +4,25 @@ BeamNG.drive mod that turns any map into a green summer jungle or a golden autum
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island, the autumn trees from East Coast USA. They are used by path, not copied into the mod.
 
-**Status: 1.5, the new bridge designs and the remembered bridges not tried in the game yet** (only against the fake engine in `tests/`). The red bridge of 1.4 works in the game. 1.3 was tried in the game: autumn with everything on ran at 79 to 89 FPS on a Utah-like map, on an 8 GB card.
+**Status: 1.6, the eight bridges, the new panel and its key not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod, and put placed bridges back.
 
-New in 1.5:
+New in 1.6:
 
-- **The bridge under my car** has four designs that share nothing but the bridge below them:
-  - **Red towers**: the suspension bridge of 1.4, now with flags at both ends and small lights along the cables.
-  - **Racing**: a race track without towers. Kerbs, barriers with red and white arrows, a fence, floodlights, flags, a chequered gate with start lamps, and gates with arrows that glow at night.
-  - **White arches**: slim white arches with crossed cables, bicycle lanes, flower boxes and lights. Bridges under 36 m get no arch.
-  - **Old stone**: no steel at all. A cobbled street, a balustrade, lanterns with flower baskets, urns with flowers, and stone arches down to the ground.
+- **Numpad 5 hides the panel**, all of it, and brings it back. The button with the eye in the panel does the same. The key can be changed under Options > Controls > Gameplay. The game uses numpad 5 to centre the camera. With the mod it does only the panel.
+- **The panel has five pages:** Weather, Nature, Bridges, Roads and Info. Each bridge is a picture.
+- **Eight bridges** instead of four. Only the old stone one was kept. All have walls as high as those of the stone bridge, lamps along both sides and decorations on the posts, and none has a steel frame above the road:
+  - **Old stone**: a cobbled street, a balustrade, lanterns with flower baskets, urns, stone arches.
+  - **Red brick**: brick walls and arches, double lamps, flower troughs.
+  - **Royal**: white marble, a red road, golden lamps, wide arches.
+  - **Seaside**: painted tiles, terracotta, flower pots, small lighthouses at both ends.
+  - **Timber**: planks, wooden walls, ropes, barrels, a trestle of beams below.
+  - **Japan garden**: red wood, stone slabs, paper lanterns, cherry blossom.
+  - **Racing**: walls with arrows and chequers, floodlights, flags, stacks of tyres. No fence.
+  - **Night lights**: white, with lines that glow blue and pink in the dark.
+- A bridge that had a design in 1.5 keeps the number: red towers become **Seaside**, white arches become **Royal**, racing and old stone stay.
+
+Since 1.5:
+
 - **Keep bridges I placed** (on by default): the mod remembers bridges put on a map with the World Editor and puts them back at the same place when they are gone, for example after **Clear Cache**. Drive over a placed bridge once and the panel counts its pieces. Pieces that touch it and come from the same folder are remembered with it. It works with the summer switched off too.
 - What still stands is left alone, so nothing stands twice. A bridge that you move or delete in the editor and save is moved or forgotten here too. **Forget** in the panel empties the list of the map.
 - The list lies in `settings/endlessSummer_bridges.json` in the user folder. Clear Cache should leave that folder alone. A copy of the file is a backup.
@@ -20,12 +30,12 @@ New in 1.5:
 Since 1.4:
 
 - **One bridge gets a new look**, the one under your car. It gets a new road, new walls and lamps that shine at night.
-- The bridge itself is not moved or changed, the new parts lie round it. **As is** takes them away. No other bridge changes.
+- The bridge itself is not moved or changed, the new parts lie round it. **Back to how it was** takes them away. No other bridge changes.
 - The mod remembers the bridge of each map. To choose another one, stand on that one and press a design.
 
 Since 1.3:
 
-- **Summer** and **Autumn** are two buttons at the top of the panel. Summer looks as before.
+- **Summer** and **Autumn** are the two pictures on the page **Weather**. Summer looks as before.
 - **Autumn** has golden ground with fallen leaves, golden grass, bracken and small yellow and red shrubs, and a forest of ten kinds of trees and bushes, about two thirds of them yellow. The map's own bushes turn golden, conifers stay green.
 - **Autumn weather:** the time goes to late afternoon (a night stays night), with a few clouds and haze over the far hills. Switching autumn off puts the time, clouds and fog back, unless you changed them yourself.
 - **Falling leaves** round the camera, with a switch of their own. None fall at night, in tunnels or under roofs.
@@ -46,7 +56,7 @@ Since 1.0:
 
 - **Dirt roads** can be **Asphalt** (the default), **Gravel**, **Soil** (dark, like a jungle path) or **As is**. With asphalt and gravel the tyres get the grip that goes with it, and asphalt gives no dust.
 - Two things change: the ground materials that are dirt roads (named like one, or lying mostly under the map's roads), and the dirt drawn on the ground as decal roads, such as tyre ruts. The decal roads keep their shape and get the colour of the new road.
-- The panel lists which ground materials became roads and which were left alone.
+- The page **Info** lists which ground materials became roads and which were left alone.
 
 Since 0.9:
 
@@ -71,15 +81,15 @@ Since 0.5:
 - Tyre tracks stay until the mod is switched off or the map ends. After about 3 to 5 km on grass the oldest go.
 - Tall things the mod did not recognise as trees are listed in the panel after **Still standing**.
 
-The parts come on one after the other and the frame rate is measured after each. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). The numbers are under the main button of the panel.
+The parts come on one after the other and the frame rate is measured after each. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). The numbers are on the page **Info**.
 
 ## Install
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.5**.
+3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 1.6**.
 
-A key can be bound under Options > Controls > Gameplay.
+Numpad 5 shows and hides the panel. A key that switches the summer on and off can be bound under Options > Controls > Gameplay.
 
 Settings saved by older versions are not used: everything starts on Low, without moss on rocks.
 
@@ -95,16 +105,16 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - The dirt edge that belongs to a paved road stays as it is.
 - The colour of water changes for the whole map, also for ponds that are meant to be dirty. With lava every one of them blows cars up.
 - Lava glows in the picture but gives no light to the banks at night. Cars float and sink in it as in water.
-- The new surface of the bridge lies 3 to 4 cm above the old one, so there is a small edge at both ends. Everything on it is solid. The pillars of the old bridge keep their look, with **Old stone** they can show between the arches.
+- The new surface of the bridge lies 3 to 4 cm above the old one, so there is a small edge at both ends. Everything on it is solid. The pillars of the old bridge keep their look, they can show between the new arches or legs.
 - Bridges painted with the forest brush of the editor are not remembered, and a bridge from a mod only comes back while that mod is installed.
 - Trunks stop a car, bushes do not.
 - With **Autumn trees replace old** off, the map's own trees turn golden near the camera and stay green far away.
 
 ## If something looks wrong
 
-If a dirt road did not change, look at the line **Dirt roads** in the panel: the names after **Left alone** are the ground materials the mod did not touch.
+If a dirt road did not change, look at the line **Dirt roads** on the page **Info**: the names after **Left alone** are the ground materials the mod did not touch.
 
-The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. They were measured once, right after the part came on, usually with the car standing. They do not change while you drive. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
+The page **Info** says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. They were measured once, right after the part came on, usually with the car standing. They do not change while you drive. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
 
 If the panel says that there is no bridge under the car, drive to the middle of the bridge and press the design again.
 

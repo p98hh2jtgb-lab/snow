@@ -36,7 +36,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.5'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.6'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -140,6 +140,7 @@ local covers = {}     -- names of our GroundCover objects
 local env = {}        -- number in ENV, or 'time' -> { before, set }
 local startTimer = nil
 local lastError = nil
+local hidden = false             -- the panel is off the screen
 local grounds = { roads = '', alone = '' } -- names of the ground materials that became a road and that were left alone
 local counts = { water = 0, terrain = 0, roads = 0, decals = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
 local clock = os.clockhp or os.clock
@@ -899,7 +900,7 @@ end
 
 local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
-  local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
+  local state = { version = VERSION, counts = counts, error = lastError, hidden = hidden, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
     bridgeInfo = bridge.info, bridgeProblem = bridge.problem, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
@@ -1042,13 +1043,13 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 4 }
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8 }
 local function clampLevel(key, value) return math.max(key == 'season' and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
   if file.version ~= SETTINGS_VERSION then file = {} end
-  if not file.designs and file.bridge and file.bridge > 1 then file.bridge = 3 end -- before 1.5: 2 white, 3 blue. Now 3 is the white one
+  if not file.designs and file.bridge and file.bridge > 1 then file.bridge = 3 end -- before 1.5: 2 white, 3 blue. Now 3 is the white one. The numbers of 1.5 still fit: 2 racing, 4 stone
   settings.version, settings.designs = SETTINGS_VERSION, true
   for key, default in pairs(DEFAULTS) do
     local value = file[key]
@@ -1098,6 +1099,32 @@ function M.noon()
   end
 end
 
+-- Numpad 5: takes the panel off the screen, or brings it back. Not kept in the settings: after the next start of the game it is there again.
+function M.panel()
+  hidden = not hidden
+  guihooks.trigger('EndlessSummerPanel', { hidden = hidden })
+end
+
+-- The game moves its camera with numpad 5. Our key has an action map of its own, which has to be asked before the game's maps, else both
+-- would answer. The game makes the map when it reads the keys, so it can be missing at first.
+local listening, listenWait = false, 0
+local function keyMap() return scenetree.findObject('EndlessSummerActionMap') end
+local function listen(dt)
+  listenWait = listenWait - dt
+  if listenWait > 0 then return end
+  listenWait = 1
+  local map = keyMap()
+  if map then
+    map:pushFirst()
+    listening = true
+  end
+end
+local function stopListening()
+  local map = listening and keyMap()
+  if map then map:pop() end
+  listening = false
+end
+
 -- For bug reports: writes what the mod sees on this map to the console and beamng.log
 function M.report()
   log('I', TAG, 'version ' .. VERSION .. ', ' .. (isAutumn() and 'autumn' or 'summer') .. ', trees without autumn colours: ' .. autumn.green)
@@ -1113,7 +1140,7 @@ function M.report()
   log('I', TAG, 'water with a summer colour: ' .. water.count)
   local at, info = bridgeSpot(), bridge.info
   log('I', TAG, 'bridge: ' .. (at and string.format('chosen at %.1f %.1f %.1f, ', at[1], at[2], at[3]) or 'none chosen, ')
-    .. (info and string.format('%d m, %d towers, %d lamps', info.length, info.towers, info.lamps) or bridge.problem or 'as it is'))
+    .. (info and string.format('design %d, %d m, %d arches, %d lamps', settings.bridge, info.length, info.arches, info.lamps) or bridge.problem or 'as it is'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
@@ -1158,6 +1185,7 @@ function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
+  if not listening then listen(dtReal) end
   local working, loading = #plantQueue > 0 or bridge.busy or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
@@ -1221,6 +1249,7 @@ function M.onClientEndMission()
   placed.forgetLevel()
 end
 function M.onExtensionUnloaded()
+  stopListening()
   revertAll(false)
   flushPlants(math.huge)
   updateTerrain()
@@ -1229,6 +1258,7 @@ end
 
 -- Lua reload (Ctrl+L): the originals would be lost with this module, so they go back first
 function M.onSerialize()
+  stopListening()
   revertAll(true)
   flushPlants(math.huge)
   updateTerrain()

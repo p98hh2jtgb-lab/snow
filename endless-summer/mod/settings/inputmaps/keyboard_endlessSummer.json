@@ -1,0 +1,5 @@
+{
+  "bindings": [
+    {"control": "numpad5", "action": "endlessSummer_panel"}
+  ]
+}

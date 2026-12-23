@@ -1,3 +1,4 @@
 {
-  "endlessSummer_toggle": {"cat": "gameplay", "order": 90, "ctx": "tlua", "onDown": "extensions.endlessSummer.toggle()", "title": "Endless Summer on/off", "desc": "Turns the map green, or back to how it was"}
+  "endlessSummer_toggle": {"cat": "gameplay", "order": 90, "ctx": "tlua", "onDown": "extensions.endlessSummer.toggle()", "title": "Endless Summer on/off", "desc": "Turns the map green, or back to how it was"},
+  "endlessSummer_panel": {"cat": "gameplay", "order": 91, "ctx": "tlua", "actionMap": "EndlessSummer", "onDown": "extensions.endlessSummer.panel()", "title": "Endless Summer: show/hide the panel", "desc": "Takes the panel off the screen, or brings it back"}
 }
