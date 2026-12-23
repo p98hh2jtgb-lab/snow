@@ -9,7 +9,7 @@
     .endless-summer input { width: 18px; height: 18px; margin: 0; }
     .endless-summer .levels { display: flex; gap: 4px; margin: 2px 0 6px; }
     .endless-summer .info { margin-bottom: 6px; font-size: 12px; opacity: 0.8; }
-    .endless-summer .steps { margin-top: 6px; font-size: 12px; }
+    .endless-summer .steps { margin-bottom: 6px; font-size: 12px; }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; }
     .endless-summer .steps .bad { color: #ffb4a0; }
     .endless-summer .steps .version { margin-top: 4px; opacity: 0.6; }
@@ -21,16 +21,16 @@
     <div class="error" ng-if="s.error">{{ s.error }}</div>
     <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
     <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} green grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} palms and bushes, {{ s.counts.oldTrees }} old trees out</div>
+    <div class="steps">
+      <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
+      <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
+      <div class="version">Endless Summer {{ s.version }}</div>
+    </div>
     <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
     <div ng-repeat="v in sliders">
       <div>{{ v.label }}</div>
       <div class="levels"><button ng-repeat="name in levels" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
     </div>
     <button ng-click="noon()">Set time to noon</button>
-    <div class="steps">
-      <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
-      <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
-      <div class="version">Endless Summer {{ s.version }}</div>
-    </div>
   </div>
 </div>
