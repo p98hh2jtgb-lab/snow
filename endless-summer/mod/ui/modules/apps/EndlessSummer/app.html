@@ -1,9 +1,10 @@
-<div class="endless-summer">
+<div class="endless-summer" ng-class="{autumn: s.season === 2}">
   <style>
     .endless-summer { box-sizing: border-box; width: 100%; height: 100%; padding: 10px 12px; overflow-y: auto; color: #fff; background: rgba(18, 26, 16, 0.86); font: 14px/1.3 "Open Sans", sans-serif; }
     .endless-summer button { width: 100%; min-height: 28px; padding: 2px 6px; border: 0; color: #fff; background: rgba(255, 255, 255, 0.12); font: inherit; cursor: pointer; }
     .endless-summer button:hover { background: rgba(255, 255, 255, 0.22); }
     .endless-summer button.on { color: #14200c; background: #a5d15a; }
+    .endless-summer.autumn button.on { color: #2a1804; background: #f0b43c; }
     .endless-summer .main { min-height: 36px; margin-bottom: 6px; font-weight: 700; }
     .endless-summer label { display: flex; justify-content: space-between; align-items: center; margin: 0; min-height: 25px; cursor: pointer; }
     .endless-summer input { width: 18px; height: 18px; margin: 0; }
@@ -18,10 +19,12 @@
   </style>
   <div ng-if="!s">Loading…</div>
   <div ng-if="s">
-    <button class="main" ng-class="{on: s.enabled}" ng-click="set('enabled', !s.enabled)">{{ s.enabled ? 'Summer is ON' : 'Summer is OFF' }}</button>
+    <button class="main" ng-class="{on: s.enabled}" ng-click="set('enabled', !s.enabled)">{{ s.season === 2 ? 'Autumn' : 'Summer' }} is {{ s.enabled ? 'ON' : 'OFF' }}</button>
+    <div class="levels"><button ng-repeat="v in seasons" ng-class="{on: s.season === v.id}" ng-click="set('season', v.id)">{{ v.name }}</button></div>
     <div class="error" ng-if="s.error">{{ s.error }}</div>
     <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
-    <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} green grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} palms and bushes, {{ s.counts.oldTrees }} old trees out</div>
+    <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} {{ s.season === 2 ? 'golden' : 'green' }} grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} {{ s.season === 2 ? 'trees' : 'palms' }} and bushes, {{ s.counts.oldTrees }} old trees out</div>
+    <div class="error" ng-if="s.enabled && !s.busy && s.season === 2 && s.green">{{ s.green }} kinds of trees stayed green</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.water">Rivers and water: {{ s.counts.water || 'none on this map' }}{{ s.water === 4 && s.counts.water ? ' of lava, cars explode in it' : '' }}</div>
     <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
@@ -31,9 +34,9 @@
       <div class="info" ng-if="t && s.enabled && s.tracks">Tracks: {{ t.prints }} fresh, {{ t.roads }} old, {{ t.ms.toFixed(2) }} ms ({{ t.lay.toFixed(2) }} + {{ t.road.toFixed(2) }})</div>
       <div class="version">Endless Summer {{ s.version }}</div>
     </div>
-    <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
+    <label ng-repeat="w in switches" ng-if="shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
     <div ng-repeat="v in sliders">
-      <div>{{ v.label }}</div>
+      <div>{{ label(v) }}</div>
       <div class="levels"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
     </div>
     <button ng-click="noon()">Set time to noon</button>

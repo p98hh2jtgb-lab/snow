@@ -1,6 +1,6 @@
--- Endless Summer, the jungle: palms and tropical bushes over the whole map.
+-- Endless Summer, the jungle: palms and tropical bushes over the whole map, in autumn a yellow forest.
 --
--- The plants are the game's own, from Jungle Rock Island, used by path. They stand in the map's own Forest object
+-- The plants are the game's own, from Jungle Rock Island, used by path, in autumn from East Coast USA (autumn.lua). They stand in the map's own Forest object
 -- and leave it before the map is saved. Not in one of our own: a new Forest seems to load all trees of the map from
 -- its files. In 0.5 that left the old trees standing twice, so one of each was still there when they were taken out.
 -- (Up to 0.3 there were 64 and more such Forests: 1 FPS and no video memory left.) The map's own trees and bushes
@@ -9,11 +9,13 @@
 -- All of it runs in a coroutine that uses a few milliseconds per frame, nearest tiles first.
 
 local util = require('ge/extensions/endlessSummer/util')
+local autumn = require('ge/extensions/endlessSummer/autumn')
 local hasAny, objectsOf = util.hasAny, util.objectsOf
 local floor, sqrt, sin = math.floor, math.sqrt, math.sin
 
 -- left: what stands although it may be a tree, { name, count }
-local M = { planted = 0, taken = 0, busy = false, left = {} }
+-- loading: the last frame loaded a shape, which can take a second or two
+local M = { planted = 0, taken = 0, busy = false, loading = false, left = {} }
 
 local TAG = 'endlessSummer'
 local SHAPES = '/levels/jungle_rock_island/art/shapes/trees/'
@@ -38,9 +40,11 @@ local LEVELS = {
 local PALM_WIND = { radius = 0.5, windScale = 0.5, trunkBendScale = 0.05, branchAmp = 0.1, detailAmp = 1.5, detailFreq = 0.2 }
 local BUSH_WIND = { radius = 0.5, windScale = 0.4, trunkBendScale = 0.02, branchAmp = 0.05, detailAmp = 0.5, detailFreq = 1 }
 
+local TREE_WIND = { radius = 0.5, windScale = 0.4, trunkBendScale = 0.02, branchAmp = 0.1, detailAmp = 0.2, detailFreq = 0.3 }
+
 -- share: how often a plant is picked within its group. Few shapes, because each brings its own textures.
 -- palm_short is left out: two of its leaf materials are missing in the game.
-local PLANTS = {
+local SUMMER = {
   tree = {
     { shape = 'trees_palm/palm_tall', share = 0.30 },
     { shape = 'trees_palm/palm_medium', share = 0.38 },
@@ -51,6 +55,25 @@ local PLANTS = {
     { shape = 'tropical_wide_leaves/tropical_plant_02_a', share = 0.4 },
     { shape = 'tropical_wide_leaves/tropical_plant_03_a', share = 0.3 },
     { shape = 'tropical_wide_leaves/tropical_plant_01_b', share = 0.3 },
+    solid = false, wind = BUSH_WIND,
+  },
+}
+-- kind and colour: see autumn.lua. 8 to 18 m high, the bushes 2.5 to 3.5 m. Two thirds are yellow.
+local AUTUMN = {
+  tree = {
+    { shape = 'tree_aspen_small_c', kind = 'aspen', colour = 'yellow', share = 0.22 },
+    { shape = 'tree_aspen_forest_b', kind = 'aspen', colour = 'yellow', share = 0.14 },
+    { shape = 'tree_beech_small_c', kind = 'beech', colour = 'gold', share = 0.18 },
+    { shape = 'tree_beech_large_c', kind = 'beech', colour = 'amber', share = 0.12 },
+    { shape = 'tree_oak_sml_b', kind = 'oak', colour = 'gold', share = 0.16 },
+    { shape = 'tree_oak_large_a', kind = 'oak', colour = 'rust', share = 0.10 },
+    { shape = 'tree_oak_large_c', kind = 'oak', colour = 'amber', share = 0.08 },
+    solid = true, wind = TREE_WIND, sink = 0.3,
+  },
+  bush = {
+    { shape = 'tree_aspen_bush_b', kind = 'aspen', colour = 'yellow', share = 0.45 },
+    { shape = 'tree_beech_bush_b', kind = 'beech', colour = 'gold', share = 0.35 },
+    { shape = 'tree_oak_bush_c', kind = 'oak', colour = 'red', share = 0.20 },
     solid = false, wind = BUSH_WIND,
   },
 }
@@ -102,7 +125,7 @@ local SHORT = { fir = true, firs = true, oak = true, oaks = true, ash = true, el
 -- shapeFile and name: of the item type. sways: it moves in the wind. height: in metres, or nil.
 function M.replacement(shapeFile, name, sways, height)
   local path = shapeFile:lower():gsub('street', ''):gsub('alpine', ''):gsub('lodgepole', 'pine')
-  if path:find('jungle_rock_island', 1, true) then return nil end
+  if path:find('jungle_rock_island', 1, true) or path:find('/endlesssummer/', 1, true) then return nil end
   path = path:gsub('^/?levels/[^/]+/', '') -- the name of the map says nothing about the plant
   local file = path:match('[^/]*$')
   if hasAny(path, KEEP) or hasAny(file, THINGS) then return nil end
@@ -116,7 +139,7 @@ function M.replacement(shapeFile, name, sways, height)
   return nil
 end
 
-local function loadMaterials()
+local function loadPalms()
   if materialsLoaded then return end
   local files = FS:findFiles(SHAPES, '*materials.json', -1, true, false)
   if #files == 0 then error('the game\'s Jungle Rock Island map was not found, no palms') end
@@ -128,11 +151,11 @@ local function loadMaterials()
 end
 
 local function itemType(plant, group)
-  local name = ITEM_PREFIX .. plant.shape:match('[^/]+$')
+  local name = ITEM_PREFIX .. plant.shape:match('[^/]+$') .. (plant.colour and '_' .. plant.colour or '')
   local data = scenetree.findObject(name)
   if data then return data end
   data = worldEditorCppApi and worldEditorCppApi.createObject('TSForestItemData') or createObject('TSForestItemData')
-  data:setField('shapeFile', 0, SHAPES .. plant.shape .. '.dae')
+  data:setField('shapeFile', 0, plant.colour and autumn.shapeFile(plant) or SHAPES .. plant.shape .. '.dae')
   data:setField('collidable', 0, group.solid and '1' or '0')
   for name, value in pairs(group.wind) do data:setField(name, 0, tostring(value)) end
   data.canSave = false
@@ -239,7 +262,8 @@ local function takeForest(forest, kinds)
     for _, item in ipairs(data:getItems()) do
       local itemData = item:getData()
       local shape = tostring(itemData:getShapeFile())
-      local kind = kinds[shape]
+      local ours = tostring(call(itemData, 'getName') or ''):find(ITEM_PREFIX, 1, true) -- a green tree can have the map's shape
+      local kind = ours and {} or kinds[shape]
       if not kind then
         kind = judge(shape, itemData, item)
         kinds[shape] = kind
@@ -359,9 +383,16 @@ local function findHome()
   return forest:getData()
 end
 
--- opts: level 1-3, kinds = { [terrain material index] = chance to plant there }
+-- opts: level 1-3, autumn, kinds = { [terrain material index] = chance to plant there }
 local function grow(opts)
-  loadMaterials()
+  local plants = opts.autumn and AUTUMN or SUMMER
+  if opts.autumn then
+    local all = {}
+    for _, group in pairs(plants) do for _, plant in ipairs(group) do all[#all + 1] = plant end end
+    autumn.load(all, pace)
+  else
+    loadPalms()
+  end
   local terrain = core_terrain.getTerrain()
   local level = LEVELS[opts.level]
   local mask, underWater = buildMask(), waterLevels()
@@ -443,16 +474,17 @@ local function grow(opts)
     if #spots > 0 then
       local data = findHome()
       for _, s in ipairs(spots) do
-        local group = PLANTS[s[4]]
+        local group = plants[s[4]]
         local plant = pick(group)
         turn:set(0, 0, random() * 2 * math.pi)
         matrix:setFromEuler(turn)
-        at:set(s[1], s[2], s[3] - 0.15)
+        at:set(s[1], s[2], s[3] - (group.sink or 0.15)) -- so that no root hangs in the air on a slope
         matrix:setPosition(at)
         made[#made + 1] = data:createNewItem(itemType(plant, group), matrix, 0.8 + random() * 0.45)
         M.planted = M.planted + 1
         if not loadedShapes[plant.shape] then
           loadedShapes[plant.shape] = true
+          M.loading = true
           if not hurry then coroutine.yield() end -- the first plant of a shape loads its mesh
         else
           changed()
@@ -524,7 +556,7 @@ end
 function M.update()
   local task = tasks[1]
   if not task then return nil end
-  frameStart = clock()
+  frameStart, M.loading = clock(), false
   local ok, err = coroutine.resume(task.co)
   if not ok or coroutine.status(task.co) == 'dead' then
     table.remove(tasks, 1)
@@ -545,6 +577,9 @@ function M.leave()
   hurry = false
 end
 
-function M.onLevelEnd() materialsLoaded, home = false, nil end
+function M.onLevelEnd()
+  materialsLoaded, home = false, nil
+  autumn.onLevelEnd()
+end
 
 return M

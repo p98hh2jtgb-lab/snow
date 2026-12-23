@@ -78,7 +78,8 @@ function O:getItems()
   return out
 end
 function O:createNewItem(data, m, scale)
-  assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.dae$'))
+  assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.c?dae$'))
+  if data.f.shapeFile:find('^/temp') then coastShape(data) end
   local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale,
     getPosition = function(i) return i.pos end,
     getObjBox = function(i) return { minExtents = vec3(0, 0, 0), maxExtents = vec3(1, 1, i.data.high or 6) } end,
@@ -101,6 +102,7 @@ function V:length() return math.sqrt(self:dot(self)) end
 function vec3(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
 function MatrixF() return { setFromEuler = function() end, setPosition = function(m, p) m.p = p end } end
 function castRayStatic(from, dir, dist) -- one building at x 0..20, y 0..20
+  if dir.z > 0 then return tunnel and 6 or dist end
   local roof = from.x >= 0 and from.x < 20 and from.y >= 0 and from.y < 20 and 8 or 0
   return dist - roof
 end
@@ -214,7 +216,26 @@ core_terrain = { getTerrain = function() return byName.theTerrain end }
 core_camera = { getPosition = function() return vec3(0, 0, 0) end }
 function getAllVehicles() return { { getPosition = function() return vec3(-400, 100, 10) end } } end
 hasJungle = true
-FS = { findFiles = function(_, dir) return hasJungle and { dir .. 'main.materials.json' } or {} end }
+FS = { findFiles = function(_, dir) return hasJungle and { dir .. 'main.materials.json' } or {} end,
+  fileExists = function(_, path) return files[path] ~= nil end, directoryCreate = function(_, path) folders[path] = true end }
+folders = {}
+io = { open = function(path, mode)
+  assert(mode == 'rb' or mode == 'wb')
+  if mode == 'rb' and not files[path] then return nil, 'no such file' end
+  assert(mode == 'rb' or folders[path:match('.*/')], 'no such folder')
+  return { read = function() return files[path] end, write = function(_, bytes) files[path] = bytes end, close = function() end }
+end }
+-- The first plant of a shape: its materials have to be there, else the far picture stays without leaves for good
+baked = {}
+function coastShape(data)
+  local path = data.f.shapeFile
+  if baked[data] then return end
+  baked[data] = true
+  for length, name in assert(files[path], path):gmatch('([\173-\191])([%w_]+)') do
+    assert(#name == length:byte() - 160 and byName[name], name .. ' is not loaded')
+  end
+  now = now + (stall or 0)
+end
 function readFile(path) return hasJungle and path:find('jungle_rock_island') and jungleItems or nil end
 
 function createObject(class, name, f)
@@ -235,7 +256,17 @@ scenetree = {
     return out
   end,
 }
+loadedFiles = {}
 function loadJsonMaterialsFile(path)
+  loadedFiles[#loadedFiles + 1] = path
+  for name, def in pairs(files[path] or realFile(path) or {}) do
+    if type(def) == 'table' then
+      assert(not byName[name], name .. ' is loaded twice')
+      local f = { version = '1.5', alphaTest = def.alphaTest and '1' or '0' }
+      for k, v in pairs(def.Stages and def.Stages[1] or def) do f[k] = type(v) == 'table' and table.concat(v, ' ') or tostring(v) end
+      createObject(def.class, name, f).loaded = true
+    end
+  end
   if path:find('endlessSummer/tracks') then for _, n in ipairs({ 'print', 'road' }) do createObject('Material', 'endlessSummer_track_' .. n, { version = '1.5' }) end end
   if path:find('endlessSummer/grass') then createObject('Material', 'endlessSummer_grass', { version = '1.5' }) end
   if path:find('jungle_rock_island/art/shapes/groundcover') then createObject('Material', 'plants_grasses_v2', { version = '1.5' }) end
@@ -247,13 +278,14 @@ VariableRegistry = { get = function(name, default) return name == '$fps::waitFor
 guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data else lastTracks = data end end }
 function jsonReadFile(p) return files[p] end
 function jsonWriteFile(p, t) local c = {} for k, v in pairs(t) do c[k] = v end files[p] = c end
-sky = { cloud = 0.6, fog = 0.002, time = 0.4 }
+sky = { cloud = 0.6, fog = 0.0002, time = 0.1, cirrus = 0 }
 core_environment = {
   getCloudCover = function() return sky.cloud, 'CloudLayer' end, -- newer versions return more than the value
   setCloudCover = function(v) sky.cloud = v end,
   getFogDensity = function() return sky.fog, 'LevelInfo' end,
   setFogDensity = function(v) sky.fog = v end,
   getTimeOfDay = function() return { time = sky.time } end, setTimeOfDay = function(t) sky.time = t.time end,
+  getCloudCirrusDensity = function() return sky.cirrus end, setCloudCirrusDensity = function(v) sky.cirrus = v end,
 }
 function layer(name, gm)
   return createObject('TerrainMaterial', nil, { internalName = name, groundmodelName = gm,
@@ -314,7 +346,7 @@ function snapshot()
   for id = 1, nextId do
     local o = objects[id]
     -- materials and item types of ours may stay
-    if o and not (o.name or ''):find('^endlessSummer') and o.name ~= 'plants_grasses_v2' then
+    if o and not o.loaded and not (o.name or ''):find('^endlessSummer') and o.name ~= 'plants_grasses_v2' then
       local keys = {}
       for k in pairs(o.f) do keys[#keys + 1] = k end
       table.sort(keys)
@@ -325,7 +357,7 @@ function snapshot()
   for name, tex in pairs(shown) do out[#out + 1] = name .. ' shows ' .. tex end
   for id in pairs(decals) do out[#out + 1] = 'decal ' .. id end
   table.sort(out)
-  return table.concat(out, '\n') .. string.format('\n%.6f %.6f', sky.cloud, sky.fog)
+  return table.concat(out, '\n') .. string.format('\n%.6f %.6f %.6f %.6f', sky.cloud, sky.fog, sky.time, sky.cirrus)
 end
 -- After any change the engine builds the textures of the whole terrain again, once per frame. That is the slow part.
 function render()
@@ -422,11 +454,23 @@ JUNGLE_ITEMS = '\n'.join(json.dumps(d) for d in [
 ])
 
 
+# The trees of East Coast USA: the leaves of each kind, and its shapes with the names of their materials
+COAST = '/levels/east_coast_usa/art/shapes/trees/'
+LEAVES = {'aspen': ['Birch_Leaves_01', 'm_birch_leaves_distant'], 'beech': ['beech_leaves', 'beech_blocker', 'm_beech_leaves_distant'],
+          'oak': ['oak_leaves_01', 'oak_leaves_02', 'oak_leaves_03', 'm_oak_leaves_distant']}
+COAST_SHAPES = {'aspen': ['small_c', 'forest_b', 'bush_b'], 'beech': ['small_c', 'large_c', 'bush_b'], 'oak': ['sml_b', 'large_a', 'large_c', 'bush_c']}
+
+
+def shape_bytes(names):
+    return b'\x93\x00\xff' + b''.join(bytes([0xa0 + len(n)]) + n.encode() + b'\x00\x01' for n in ['trunk_and_bark', *names]) + b'\xfe' * 9
+
+
 class ModTest(unittest.TestCase):
     def start(self, size=1024, water=None, jungle=True):
         self.lua = LuaRuntime()
         self.lua.execute(ENGINE)
         g = self.lua.globals()
+        g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith('/art/endlessSummer/autumn') else None
         g.hasJungle, g.jungleItems = jungle, JUNGLE_ITEMS
         g.jsonDecode = lambda text: self.lua.table_from(json.loads(text), recursive=True)
         g.package.path = str(MOD / 'lua/?.lua')
@@ -446,6 +490,26 @@ class ModTest(unittest.TestCase):
         self.fail('the mod never gets finished')
 
     settle = grow
+
+    def table(self, data):
+        return self.lua.table_from(data, recursive=True)
+
+    def coast(self, **start):
+        """A map with the files of East Coast USA beside it, and autumn chosen"""
+        g = self.start(**start)
+        leaf = lambda name: {'class': 'Material', 'name': name, 'mapTo': name, 'persistentId': 'x', 'version': 1.5, 'alphaTest': True,
+                             'Stages': [{'baseColorMap': f'/assets/{name}_b.color.png', 'baseColorFactor': [0.9, 0.9, 0.9, 1]}, {}, {}, {}]}
+        g.files[COAST + 'main.materials.json'] = self.table({'trunk_and_bark': {**leaf('trunk_and_bark'), 'alphaTest': False}, 'theirs': leaf('theirs')})
+        for kind, names in LEAVES.items():
+            g.files[f'{COAST}trees_{kind}/main.materials.json'] = self.table({n: leaf(n) for n in names})
+            for shape in COAST_SHAPES[kind]:
+                self.shape(f'{COAST}trees_{kind}/tree_{kind}_{shape}.cdae', shape_bytes(names))
+        self.lua.execute("createObject('Material', 'theirs', {})")  # the map has this one already
+        self.set('season', 2)
+        return g
+
+    def shape(self, path, data):
+        self.lua.execute('files["%s"] = "%s"' % (path, ''.join('\\%03d' % b for b in data)))
 
     def old(self):
         """What stands of the map's own, in all forests"""
@@ -1145,7 +1209,7 @@ class ModTest(unittest.TestCase):
         g.sky.cloud = 0.9
         self.set('enabled', False)
         self.assertAlmostEqual(g.sky.cloud, 0.9)
-        self.assertAlmostEqual(g.sky.fog, 0.002)
+        self.assertAlmostEqual(g.sky.fog, 0.0002)
 
     def test_lua_reload_and_editor_save(self):
         g = self.start()
@@ -1170,6 +1234,149 @@ class ModTest(unittest.TestCase):
         self.set('enabled', False)
         self.settle()
         self.assertEqual(g.snapshot(), before)
+
+    def test_autumn_on_then_off_restores_everything(self):
+        g = self.coast()
+        before = g.snapshot()
+        self.set('rocks', True)
+        self.set('enabled', True)
+        trees = self.grow()
+        self.assertGreater(len(trees), 500)
+        self.assertIsNone(g.lastState.error)
+        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Golden ground', 'Sky', 'Water', 'Ground plants', 'Old trees out',
+                                                             'Autumn trees', 'Golden bushes', 'Tyre tracks', 'Falling leaves')])
+        for ground in ('desert_sand', 'rock_cliff', 'snow_deep'):
+            self.assertIn('es_fall_b_1024', g.shown[ground])
+        self.assertIn('es_leaves_b_1024', g.terrainField('desert_sand', 'baseColorDetailTex'))
+        self.assertNotIn('es_leaves', g.terrainField('rock_cliff', 'baseColorDetailTex') or '')  # still rock under it
+        self.assertIn('es_asphalt_b_1024', g.shown['dirt_road'])
+        self.assertEqual(g.terrainField('desert_sand', 'groundmodelName'), 'GRASS')
+        # ground plants from the autumn atlas, each cell of it in use
+        covers = [o.f for o in g.objects.values() if getattr(o, 'class') == 'GroundCover']
+        self.assertEqual({f['material#0'] for f in covers}, {'endlessSummer_autumn_plants'})
+        self.assertEqual({f[f'billboardUVs#{i}'] for f in covers for i in range(8)} - {None},
+                         {f'{x} {y} 0.25 0.5' for x in ('0', '0.25', '0.5', '0.75') for y in ('0', '0.5')})
+        self.assertEqual(g.byName['dry_bush'].f['baseColorFactor'], '1.2500 0.5000 0.5500 1.0000')
+        self.assertEqual((g.sky.cloud, g.sky.fog, g.sky.cirrus), (0.42, 0.00045, 0.4))
+        self.assertAlmostEqual(g.sky.time, 0.195)
+        leaves = [o for o in g.objects.values() if getattr(o, 'class') == 'Precipitation']
+        self.assertEqual(len(leaves), 2)
+        for o in leaves:
+            data = g.byName[o.f['dataBlock']]
+            self.assertEqual(data.f['dropsPerSide'], '4')
+            with Image.open(MOD / data.f['dropTexture'].lstrip('/')) as img:
+                self.assertEqual((img.mode, img.width % 4, img.width), ('RGBA', 0, img.height))
+            self.assertEqual((o.f['doCollision'], o.canSave), ('0', False))
+        g.M.report()
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
+        self.assertEqual(self.steps(), [('Autumn off', False)])
+
+    def test_autumn_trees_are_yellow_near_and_far(self):
+        """The far picture of a tree comes from its shape, so each shape names leaves of ours. The game's own stay green."""
+        g = self.coast()
+        g.stall = 1.5  # the first tree of each shape takes long, that is no reason to give up
+        self.set('enabled', True)
+        shapes = {i.data.f['shapeFile'] for i in self.grow()}
+        self.assertNotIn(True, [off for _, off in self.steps()])
+        self.assertEqual(len(shapes), 10)
+        yellow = 0
+        for path in shapes:
+            kind, shape = re.search(r'/tree_([a-z]+)_(\w+)_[a-z]+\.cdae$', path).groups()
+            names = re.findall(r'es[a-z]\w+', self.lua.eval("files['%s']:gsub('[\\128-\\255]', ' ')" % path)[0])
+            self.assertEqual(len(names), len(LEAVES[kind]))
+            for old, new in zip(LEAVES[kind], names):
+                self.assertEqual((len(new), new[3:]), (len(old), old[3:]))
+                f = g.byName[new].f
+                red, green, blue, _ = map(float, f['baseColorFactor'].split())
+                self.assertTrue(red > 1.4 * green > 2 * blue)
+                yellow += green > 1.2
+                if kind == 'aspen':  # coloured once, the part that colours the map's bushes leaves them alone
+                    self.assertAlmostEqual(red, 0.9 * 2.9)
+                self.assertEqual(f['baseColorMap'], f'/assets/{old}_b.color.png')
+        self.assertGreater(yellow, 10)
+        loaded = [f for f in g.loadedFiles.values() if 'coast' in f or f.startswith('/temp')]
+        self.assertNotIn(COAST + 'main.materials.json', loaded)  # the map has one of its materials, only the other is loaded
+        g.M.onClientEndMission()
+        self.assertEqual(len(g.jungleItemsPlanted()), 0)
+        g.M.onClientStartMission('x')  # what is still loaded in the next level is not loaded again
+        self.assertEqual({i.data.f['shapeFile'] for i in self.grow()}, shapes)
+
+    def test_summer_autumn_summer(self):
+        g = self.coast()
+        self.set('season', 1)
+        self.set('enabled', True)
+        summer = {i.data.f['shapeFile'] for i in self.grow()}
+        there = lambda: (g.snapshot(), g.coverLayers(), len(g.jungleItemsPlanted()), g.byName['dry_bush'].f['baseColorFactor'])
+        before = there()
+        for _ in range(2):
+            rebuilt = g.calls.rebuild
+            self.set('season', 2)
+            autumn = {i.data.f['shapeFile'] for i in self.grow()}
+            self.assertFalse(summer & autumn)
+            self.assertEqual(g.calls.rebuild, rebuilt + 1)
+            self.assertIn('Falling leaves', [x for x, _ in self.steps()])
+            self.assertEqual(len(self.old()), 2)  # the map's trees stay out, ours are not taken for old ones
+            self.set('season', 1)
+            self.assertEqual({i.data.f['shapeFile'] for i in self.grow()}, summer)
+            self.assertEqual(there(), before)
+            self.assertNotIn('Precipitation', [getattr(o, 'class') for o in g.objects.values()])
+        self.set('season', 7)
+        self.assertEqual(g.files['settings/endlessSummer.json']['season'], 2)
+
+    def test_a_tree_without_autumn_colours_stays_green(self):
+        g = self.coast()
+        path = COAST + 'trees_oak/tree_oak_large_a'
+        self.shape(path + '.cdae', b'packed in another way')
+        # the map has the same oak, and it must not be mixed up with ours
+        self.lua.execute("""local oak = createObject('TSForestItemData', 'my_oak', { shapeFile = '%s.dae' })
+          byName.theForest:createNewItem(oak, { p = vec3(100, 100, 10) }, 1)""" % path)
+        self.set('swapTrees', False)
+        self.set('enabled', True)
+        planted = len(self.grow())
+        self.assertIn('my_oak', self.old())
+        self.assertEqual(g.lastState.green, 1)
+        self.assertIsNone(g.lastState.error)
+        self.set('swapTrees', True)
+        self.assertGreater(len(self.grow()), planted * 0.9)
+        self.assertNotIn('my_oak', self.old())
+        self.assertEqual(g.lastState.counts.oldTrees, 3)
+        self.assertIn(path + '.dae', {i.data.f['shapeFile'] for i in g.jungleItemsPlanted().values()})
+
+    def test_autumn_without_east_coast_usa(self):
+        g = self.start()
+        self.set('season', 2)
+        self.set('enabled', True)
+        self.assertEqual(self.grow(), [])
+        self.assertIn('East Coast USA', g.lastState.error)
+        self.assertIn('es_fall_b', g.shown['desert_sand'])
+        self.lua.execute('events = {}')
+
+    def test_autumn_sun(self):
+        g = self.coast()
+        self.lua.execute("""core_environment.getSolarTimeOfDayValue = function(key) return key == 'afternoon' and 0.2 or key == 'evening' and 0.25 or nil end""")
+        self.set('enabled', True)
+        self.settle()
+        self.assertAlmostEqual(g.sky.time, 0.22)
+        leaves = g.byName['endlessSummer_falling_endlessSummer_leaf_gold']
+        g.sky.time = 0.5  # the player makes it night: no glowing leaves, and it stays night
+        g.frames(30)
+        self.assertEqual(leaves.f['hidden'], '1')
+        g.sky.time = 0.9
+        g.frames(30)
+        self.assertEqual(leaves.f['hidden'], '')
+        for g.tunnel in (True, False):
+            g.frames(30)
+            self.assertEqual(leaves.f['hidden'], '1' if g.tunnel else '')
+        self.set('sky', False)
+        self.assertEqual(g.sky.time, 0.9)
+        g.sky.time = 0.5
+        self.set('sky', True)
+        self.settle()
+        self.assertEqual(g.sky.time, 0.5)
+        self.set('leaves', False)
+        self.assertIsNone(g.byName['endlessSummer_falling_endlessSummer_leaf_gold'])
 
     def test_level_end_and_next_level(self):
         g = self.start()
@@ -1198,11 +1405,12 @@ class ModTest(unittest.TestCase):
     def test_textures_have_the_size_their_name_says(self):
         self.start()
         lua = self.source
-        for kind in ('lush', 'moss', 'asphalt', 'gravel', 'soil'):
+        for kind in ('lush', 'moss', 'fall', 'asphalt', 'gravel', 'soil'):
             for size in re.findall(r'\[(\d+)\]', re.search(r'BASE_SIZES = (.*)', lua)[1]):
                 self.check(f'es_{kind}_b_{size}.color.png', size)
         for size in re.findall(r'\[(\d+)\]', re.search(r'FINE_SIZES = (.*)', lua)[1]):
             for name in (f'es_macro_b_{size}.color.png', f'es_detail_b_{size}.color.png', f'es_detail_nm_{size}.normal.png',
+                         f'es_leaves_b_{size}.color.png', f'es_leaves_nm_{size}.normal.png',
                          f'es_stone_b_{size}.color.png', f'es_stone_nm_{size}.normal.png'):
                 self.check(name, size)
 
@@ -1214,9 +1422,10 @@ class ModTest(unittest.TestCase):
         self.start()
         for path in MOD.rglob('*.json'):
             json.loads(path.read_text())
-        stage = json.loads((MOD / 'art/endlessSummer/grass/main.materials.json').read_text())['endlessSummer_grass']['Stages'][0]
-        for key in ('baseColorMap', 'opacityMap'):
-            self.assertTrue((MOD / stage[key].lstrip('/')).is_file())
+        for folder, name in (('grass', 'endlessSummer_grass'), ('autumn', 'endlessSummer_autumn_plants')):
+            stage = json.loads((MOD / f'art/endlessSummer/{folder}/main.materials.json').read_text())[name]['Stages'][0]
+            for key in ('baseColorMap', 'opacityMap'):
+                self.assertTrue((MOD / stage[key].lstrip('/')).is_file())
 
 
 if __name__ == '__main__':

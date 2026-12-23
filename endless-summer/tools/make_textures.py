@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS, TRACKS, ROADS, WATER = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water'))
+TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water', 'autumn'))
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -233,6 +233,188 @@ def lava():
     Image.fromarray((img + 0.5).astype(np.uint8), 'RGBA').save(WATER / 'es_lava_b.color.png', optimize=True)
 
 
+def leaf_shape(kind):
+    """Outline of a leaf, 1 long, with its stem down at y = -0.5: a list of (x, y)."""
+    if kind == 'birch':
+        side = [(0.30 * math.sin(math.pi * t ** 0.72) * (1 + 0.07 * (i % 2)), -0.38 + 0.88 * t) for i, t in enumerate(np.linspace(0, 1, 19))]
+    elif kind == 'oak':
+        side = [((0.05 + 0.24 * math.sin(math.pi * t ** 1.25)) * (1 + 0.34 * math.cos(math.tau * 4 * t + 2.6)), -0.36 + 0.86 * t) for t in np.linspace(0, 1, 41)]
+    else:  # maple
+        side = [(0.02, -0.26), (0.16, -0.34), (0.20, -0.24), (0.36, -0.22), (0.33, -0.10), (0.49, 0.02), (0.40, 0.08), (0.42, 0.18),
+                (0.27, 0.15), (0.20, 0.13), (0.24, 0.30), (0.15, 0.29), (0.08, 0.38), (0.0, 0.5)]
+    return [(max(0, x), y) for x, y in side] + [(-max(0, x), y) for x, y in reversed(side)]
+
+
+SHAPES = {k: leaf_shape(k) for k in ('birch', 'oak', 'maple')}
+LEAVES = [('birch', (240, 192, 42)), ('birch', (226, 168, 34)), ('birch', (246, 212, 76)), ('birch', (234, 180, 48)), ('maple', (238, 168, 34)), ('maple', (240, 194, 54)),
+          ('maple', (222, 112, 28)), ('oak', (190, 118, 44)), ('oak', (156, 92, 38)), ('maple', (196, 60, 28)), ('birch', (200, 178, 60))]
+
+
+def draw_leaf(draw, mask, kind, colour, x, y, size, angle, squeeze=1.0, shade=1.0):
+    """A leaf with its stem and veins. squeeze: narrower when it is seen from the side."""
+    c, s = math.cos(angle), math.sin(angle)
+
+    def at(px, py):
+        px, py = px * squeeze * size, -py * size
+        return x + px * c - py * s, y + px * s + py * c
+
+    body = tuple(min(255, int(v * shade)) for v in colour)
+    vein = tuple(min(255, int(v * shade * 0.74)) for v in colour)
+    outline = [at(*q) for q in SHAPES[kind]]
+    thin = max(1, round(size * 0.022))
+    for d, a, b in ((draw, body, vein), (mask, 255, 255)):
+        if d:
+            d.polygon(outline, fill=a)
+            d.line((*at(0, -0.52), *at(0, 0.36)), fill=b, width=thin)
+    if size > 14:
+        for t in (-0.2, 0.0, 0.18):
+            for side in (-1, 1):
+                draw.line((*at(0, t), *at(side * 0.2, t + 0.15)), fill=vein, width=max(1, thin // 2))
+
+
+def autumn_ground():
+    base('es_fall_b', (138, 110, 40), (108, 100, 42), 0.75, 0.05, 0.03)
+    grass_h = blades(26000, 34)
+    grey = 127.5 + (grass_h - grass_h.mean()) / grass_h.std() * 26
+    colour = Image.fromarray(np.clip(np.repeat(grey[..., None], 3, 2) + (6, 2, -8), 0, 255).astype(np.uint8), 'RGB')
+    height = Image.fromarray(np.clip(grass_h * 0.45, 0, 255).astype(np.uint8), 'L')
+    d, h = ImageDraw.Draw(colour), ImageDraw.Draw(height)
+    for i in range(1900):  # a tile is 4 m wide, so a leaf is 7 to 11 cm
+        kind, tone = random.choice(LEAVES)
+        x, y, size, a = random.random() * N, random.random() * N, random.uniform(17, 28), random.random() * math.tau
+        k = random.uniform(0.72, 1.05)
+        for ox in (-N, 0, N):
+            for oy in (-N, 0, N):
+                if -40 < x + ox < N + 40 and -40 < y + oy < N + 40:
+                    draw_leaf(d, None, 'oak', (70, 62, 60), x + ox + 1.5, y + oy + 2, size * 1.05, a)  # its shadow
+                    draw_leaf(d, None, kind, tone, x + ox, y + oy, size, a, shade=k)
+                    draw_leaf(h, None, kind, (int(110 + 100 * i / 1900),), x + ox, y + oy, size, a)
+    save_sizes(gaussian_filter(np.asarray(colour, float), (0.5, 0.5, 0), mode='wrap'), 'es_leaves_b', 'color', (512, 1024, 2048))
+    relief = gaussian_filter(np.asarray(height, float), 1.1, mode='wrap')
+    save_sizes(normals(relief / 255 * 6), 'es_leaves_nm', 'normal', (512, 1024, 2048))
+
+
+def fern(draw, mask, x, angle, length, colour):
+    """A frond of bracken. It starts at `angle` from upright and bends down to its side."""
+    y, steps, side = CELL * SS, 30, 1 if angle >= 0 else -1
+    for i in range(1, steps + 1):
+        t = i / steps
+        a = angle + side * 0.95 * t * t
+        ux, uy = math.sin(a), -math.cos(a)
+        nx, ny = x + ux * length / steps, y + uy * length / steps
+        for d, c in ((draw, (96, 62, 34)), (mask, 255)):
+            d.line((x, y, nx, ny), fill=c, width=8)
+        x, y = nx, ny
+        if t < 0.2:
+            continue
+        reach = length * 0.25 * (1 - t) ** 0.7 + 12
+        tone = tuple(min(255, int(v * random.uniform(0.82, 1.12) * (0.7 + 0.35 * t))) for v in colour)
+        for k in (-1, 1):  # two leaflets, they point a little to the tip
+            px, py = -uy * k * 0.92 + ux * 0.4, ux * k * 0.92 + uy * 0.4
+            w = length / steps * 0.42
+            leaflet = ((x - ux * w, y - uy * w), (x + px * reach * 0.6 - ux * w, y + py * reach * 0.6 - uy * w), (x + px * reach, y + py * reach),
+                       (x + px * reach * 0.55 + ux * w, y + py * reach * 0.55 + uy * w), (x + ux * w, y + uy * w))
+            for d, c in ((draw, tone), (mask, 255)):
+                d.polygon(leaflet, fill=c)
+
+
+def shrub(draw, mask, tones, kinds, count):
+    """Thin twigs with coloured leaves"""
+    size = CELL * SS
+    twigs = []
+    for i in range(15):
+        a = (i / 14 - 0.5) * 1.6 + random.uniform(-0.08, 0.08)
+        l = size * random.uniform(0.6, 0.86) * (1 - 0.3 * abs(a))
+        x0 = size * (0.5 + random.uniform(-0.05, 0.05))
+        tip = (x0 + l * math.sin(a), size - l * math.cos(a))
+        twigs.append((x0, tip))
+        for d, c in ((draw, (74, 52, 38)), (mask, 255)):
+            d.line((x0, size, *tip), fill=c, width=8)
+    for i in range(count):
+        x0, tip = random.choice(twigs)
+        t = random.uniform(0.16, 1.02)
+        x, y = x0 + (tip[0] - x0) * t + random.gauss(0, 42), size + (tip[1] - size) * t + random.gauss(0, 42)
+        r = random.uniform(64, 104)
+        x, y = max(r, min(size - r, x)), max(r, min(size - r * 0.5, y))
+        draw_leaf(draw, mask, random.choice(kinds), random.choice(tones), x, y, r, random.uniform(0, math.tau), random.uniform(0.55, 1), 0.62 + 0.5 * i / count)
+
+
+def autumn_plants():
+    """4 x 2 cells: gold grass, grass that is still a little green, tall grass with seeds, bracken, three shrubs, late flowers"""
+    global GREENS
+    size, keep = CELL * SS, GREENS
+    gold = [(206, 168, 72), (190, 148, 56), (222, 186, 96), (172, 132, 52), (198, 160, 64)]
+    pale = [(150, 144, 60), (172, 152, 62), (132, 130, 54), (188, 158, 72), (120, 124, 50)]
+    white, violet = ((226, 220, 224), (214, 160, 50), 9, 22), ((150, 104, 186), (232, 190, 70), 9, 24)
+
+    def meadow(tones, *how):
+        global GREENS
+        GREENS = tones
+        return cell(*how)
+
+    def special(paint, ground):
+        colour, mask = Image.new('RGB', (size, size), ground), Image.new('L', (size, size), 0)
+        paint(ImageDraw.Draw(colour), ImageDraw.Draw(mask))
+        return colour.resize((CELL, CELL), Image.LANCZOS), mask.resize((CELL, CELL), Image.LANCZOS)
+
+    def seeds(d, m):
+        for _ in range(34):
+            x = size * (0.5 + max(-0.3, min(0.3, random.gauss(0, 0.15))))
+            lean, height = (x - size / 2) * random.uniform(0.2, 0.6) + random.uniform(-0.06, 0.06) * size, size * random.uniform(0.6, 0.93)
+            tone = random.choice(gold)
+            tx, ty = blade(d, m, x, height, lean, 10 * SS * 0.6, tone)
+            for k in range(9):  # the ear
+                ex, ey = tx - lean * 0.022 * k, ty + 17 * k + 6
+                for g, c in ((d, tuple(min(255, int(v * random.uniform(0.9, 1.2))) for v in tone)), (m, 255)):
+                    g.ellipse((ex - 11, ey - 16, ex + 11, ey + 12), fill=c)
+        for _ in range(26):
+            x = size * (0.5 + random.gauss(0, 0.13))
+            blade(d, m, x, size * random.uniform(0.25, 0.55), random.uniform(-0.12, 0.12) * size, 12 * SS, random.choice(pale))
+
+    def bracken(d, m):
+        for a in (-0.95, 0.9, -0.6, 0.55, -0.28, 0.3, 0.02):
+            fern(d, m, size * (0.5 + 0.05 * a), a, size * random.uniform(0.74, 0.86) * (1 - 0.48 * abs(a)), random.choice([(196, 112, 42), (178, 92, 36), (214, 144, 56)]))
+
+    cells = [meadow(gold, 90, 0.35, 0.92, 17), meadow(pale, 90, 0.3, 0.85, 17), special(seeds, (190, 150, 64)), special(bracken, (176, 98, 40)),
+             special(lambda d, m: shrub(d, m, [(232, 160, 36), (240, 188, 52), (216, 130, 30)], ('birch', 'oak'), 430), (216, 150, 40)),
+             special(lambda d, m: shrub(d, m, [(206, 66, 30), (184, 40, 28), (224, 104, 34)], ('maple', 'birch'), 380), (196, 70, 32)),
+             special(lambda d, m: shrub(d, m, [(242, 200, 60), (226, 178, 44), (198, 172, 60)], ('birch',), 460), (226, 180, 50)),
+             meadow(pale, 46, 0.25, 0.6, 14, [violet, white, violet, violet, white, violet, violet])]
+    GREENS = keep
+    colour, mask = Image.new('RGB', (4 * CELL, 2 * CELL)), Image.new('L', (4 * CELL, 2 * CELL))
+    for i, (c, m) in enumerate(cells):
+        at = (i % 4 * CELL, i // 4 * CELL)
+        colour.paste(c, at)
+        mask.paste(m, at)
+    colour.save(AUTUMN / 'es_autumn_plants_b.color.png', optimize=True)
+    mask.save(AUTUMN / 'es_autumn_plants_o.data.png', optimize=True)
+
+
+def falling_leaves():
+    """16 pictures of one leaf that tumbles, for the engine's precipitation. One file per colour."""
+    cell_size, big = 128, 512
+    for name, kind, tone in (('gold', 'birch', (244, 192, 44)), ('rust', 'maple', (226, 104, 30))):
+        atlas = Image.new('RGBA', (4 * cell_size,) * 2)
+        for i in range(16):
+            t = math.tau * i / 16
+            img, mask = Image.new('RGB', (big, big), tone), Image.new('L', (big, big), 0)
+            flip = math.cos(t)
+            draw_leaf(ImageDraw.Draw(img), ImageDraw.Draw(mask), kind, tone, big / 2, big / 2, big * 0.86, t + 0.7 * math.sin(2 * t),
+                      math.copysign(max(0.16, abs(flip)), flip), 0.86 + 0.18 * flip)
+            img.putalpha(mask)
+            atlas.paste(img.resize((cell_size,) * 2, Image.LANCZOS), (i % 4 * cell_size, i // 4 * cell_size))
+        atlas.save(AUTUMN / f'es_leaf_{name}.color.png', optimize=True)
+
+
+def autumn():
+    global rng
+    rng = np.random.default_rng(23)  # the same result alone or after the others
+    random.seed(23)
+    autumn_ground()
+    autumn_plants()
+    falling_leaves()
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -243,7 +425,7 @@ def icon():
 
 
 if __name__ == '__main__':
-    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER):
+    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN):
         folder.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
@@ -252,3 +434,4 @@ if __name__ == '__main__':
     roads()
     water()
     lava()
+    autumn()

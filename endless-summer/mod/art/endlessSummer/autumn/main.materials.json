@@ -1,0 +1,24 @@
+{
+  "endlessSummer_autumn_plants": {
+    "class": "Material",
+    "name": "endlessSummer_autumn_plants",
+    "mapTo": "unmapped_mat",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/autumn/es_autumn_plants_b.color.png",
+        "opacityMap": "/art/endlessSummer/autumn/es_autumn_plants_o.data.png",
+        "roughnessFactor": 0.85,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "alphaTest": true,
+    "alphaRef": 80,
+    "doubleSided": true,
+    "annotation": "GRASS",
+    "groundType": "GRASS"
+  }
+}

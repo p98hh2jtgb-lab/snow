@@ -10,12 +10,17 @@
 --   sky      fewer clouds, less fog
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
+--   leaves   only in autumn: leaves fall round the camera (endlessSummer/leaves.lua)
+-- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
+-- (endlessSummer/autumn.lua) and the sun low.
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
 -- switched off again. The panel lists the numbers.
 
 local util = require('ge/extensions/endlessSummer/util')
+local autumn = require('ge/extensions/endlessSummer/autumn')
 local jungle = require('ge/extensions/endlessSummer/jungle')
+local leaves = require('ge/extensions/endlessSummer/leaves')
 local tracks = require('ge/extensions/endlessSummer/tracks')
 local water = require('ge/extensions/endlessSummer/water')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
@@ -26,8 +31,9 @@ local TAG = 'endlessSummer'
 local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
+local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.2'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.3'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -39,18 +45,20 @@ local START_DELAY = 3       -- seconds after a level start before the map is cha
 
 local DEFAULTS = {
   enabled = false,
+  season = 1,       -- 1 summer, 2 autumn
   terrain = true,
   rocks = false,    -- moss on rocks and cliffs
   beaches = true,   -- keep beach sand on maps that have water
   roads = 1,        -- dirt roads: 0 as they are, else a number in ROAD_LOOKS
   grass = 1,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
-  jungle = 1,       -- palms and tropical bushes: 0 off, 1 low, 2 medium, 3 high
+  jungle = 1,       -- palms and tropical bushes, in autumn birches, beeches and oaks: 0 off, 1 low, 2 medium, 3 high
   swapTrees = true, -- the jungle takes the place of the map's own trees
   flowers = true,
   plants = true,
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
   tracks = true,    -- tyre tracks on the green ground
+  leaves = true,    -- falling leaves, only in autumn
   guard = true,     -- switch off a part that ruins the frame rate
 }
 
@@ -74,22 +82,36 @@ local OWN_FLOWERS = {
   { uv = '0 0.5 0.5 0.5',   p = 0.5, min = 0.25, max = 0.45, clump = 5, radius = 1.6 },
   { uv = '0.5 0.5 0.5 0.5', p = 0.5, min = 0.30, max = 0.55, clump = 4, radius = 1.6 },
 }
+-- The atlas for autumn: golden, half green and tall grass, bracken, and yellow, golden and red shrubs. Then asters.
+local AUTUMN_PLANTS = {
+  { uv = '0 0 0.25 0.5',      p = 0.34, min = 0.25, max = 0.50, clump = 6, radius = 1.6 },
+  { uv = '0.25 0 0.25 0.5',   p = 0.18, min = 0.20, max = 0.42, clump = 5, radius = 1.6 },
+  { uv = '0.5 0 0.25 0.5',    p = 0.15, min = 0.45, max = 0.80, clump = 4, radius = 1.4 },
+  { uv = '0.75 0 0.25 0.5',   p = 0.08, min = 0.40, max = 0.65, clump = 3, radius = 1.5 },
+  { uv = '0 0.5 0.25 0.5',    p = 0.09, min = 0.45, max = 0.85, clump = 2, radius = 1.5 },
+  { uv = '0.25 0.5 0.25 0.5', p = 0.05, min = 0.40, max = 0.70, clump = 1, radius = 1 },
+  { uv = '0.5 0.5 0.25 0.5',  p = 0.11, min = 0.45, max = 0.85, clump = 2, radius = 1.5 },
+}
+local AUTUMN_FLOWERS = { { uv = '0.75 0.5 0.25 0.5', p = 1, min = 0.35, max = 0.6, clump = 4, radius = 1.2 } }
 
 -- Pixel sizes the textures ship in. A terrain texture must have exactly the size its texture set asks for.
 local BASE_SIZES = { [512] = true, [1024] = true, [2048] = true, [4096] = true, [8192] = true }
 local FINE_SIZES = { [512] = true, [1024] = true, [2048] = true }
 
--- How a painted terrain material looks and feels. The textures are es_<name>_b, `detail` is the grain close up.
+-- How a painted terrain material looks and feels. The textures are es_<base or name>_b, `detail` is the grain close up.
 -- `flat` takes the ruts and lumps of the old ground out of the picture.
 local LOOKS = {
   lush = { macro = '0.12 0.18', detail = 'es_detail', size = 3, strength = '0.3 0', grip = 'GRASS' },
   moss = { macro = '0.12 0.18' }, -- rocks keep their own detail, so they still look like rock under the moss
+  fall = { macro = '0.14 0.18', detail = 'es_leaves', size = 4, strength = '0.6 0', grip = 'GRASS' },
+  fallRock = { base = 'fall', macro = '0.12 0.18' },
   asphalt = { macro = '0.06 0.08', detail = 'es_stone', size = 2, strength = '0.35 0', grip = 'ASPHALT', flat = true,
     tint = { 0.55, 0.70, 0.95 } },
   gravel = { macro = '0.1 0.12', detail = 'es_stone', size = 4, strength = '0.55 0', grip = 'GRAVEL', tint = { 0.85, 1, 1.2 } },
   soil = { macro = '0.15 0.15', detail = 'es_stone', size = 3, strength = '0.4 0', tint = { 0.55, 0.52, 0.48 } },
 }
 local ROAD_LOOKS = { 'asphalt', 'gravel', 'soil' }
+local AUTUMN_LOOKS = { lush = 'fall', moss = 'fallRock' }
 local FLAT = { normalMacroStrength = '0.1 0.1', normalDetailStrength = '0.5 0', aoMacroStrength = '0.2 0.2', aoDetailStrength = '0.2 0' }
 
 local settings = {}
@@ -110,7 +132,7 @@ local leafy = nil     -- the ground plants read from Jungle Rock Island
 local plants = {}     -- material id -> { field, value }
 local plantQueue = {} -- { id, field, value }
 local covers = {}     -- names of our GroundCover objects
-local env = {}        -- field -> { before, set }
+local env = {}        -- number in ENV, or 'time' -> { before, set }
 local startTimer = nil
 local lastError = nil
 local grounds = { roads = '', alone = '' } -- names of the ground materials that became a road and that were left alone
@@ -122,6 +144,8 @@ local clock = os.clockhp or os.clock
 local function levelLoaded()
   return (getMissionFilename and getMissionFilename() or '') ~= ''
 end
+
+local function isAutumn() return settings.season == 2 end
 
 -- Video memory in use, in the game's own words
 local function videoMemory()
@@ -267,7 +291,7 @@ local function paintPbr(layer, name)
     log('W', TAG, 'terrain "' .. layer.name .. '" left alone: base texture size ' .. tostring(base))
     return false
   end
-  setTerrainField(layer, 'baseColorBaseTex', ART .. 'terrain/es_' .. name .. '_b_' .. base .. '.color.png')
+  setTerrainField(layer, 'baseColorBaseTex', ART .. 'terrain/es_' .. (look.base or name) .. '_b_' .. base .. '.color.png')
   setTerrainField(layer, 'baseColorBaseTexSize', metres(layer, 256))
 
   local macro = pixelSize(set, 'macroTexSize')
@@ -292,7 +316,7 @@ local function paintPbr(layer, name)
 end
 
 local function paintClassic(layer, name)
-  setTerrainField(layer, 'diffuseMap', ART .. 'terrain/es_' .. name .. '_b_1024.color.png')
+  setTerrainField(layer, 'diffuseMap', ART .. 'terrain/es_' .. (LOOKS[name].base or name) .. '_b_1024.color.png')
   setTerrainField(layer, 'diffuseSize', metres(layer, 256))
   return true
 end
@@ -405,7 +429,7 @@ end
 local terrain = {}
 
 function terrain.key()
-  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' roads=' .. settings.roads)
+  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' roads=' .. settings.roads .. ' season=' .. settings.season)
 end
 
 function terrain.apply()
@@ -415,11 +439,11 @@ function terrain.apply()
   local sandStays = false
   counts.terrain, counts.roads = 0, 0
   for _, layer in ipairs(terrainLayers()) do
-    local name = layer.kind or layer.road and road
+    local name = isAutumn() and AUTUMN_LOOKS[layer.kind] or layer.kind or layer.road and road
     local done
     if name then
       local key = layer.set .. ' ' .. name
-      local model = name ~= 'moss' and first[key]
+      local model = layer.kind ~= 'moss' and first[key]
       if layer.set == '' then
         done = paintClassic(layer, name)
       elseif model and model.square == layer.square then
@@ -463,7 +487,7 @@ end
 local grass = {}
 
 function grass.key()
-  return settings.grass > 0 and table.concat({ settings.grass, tostring(settings.flowers),
+  return settings.grass > 0 and table.concat({ settings.season, settings.grass, tostring(settings.flowers),
     tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
@@ -547,7 +571,8 @@ local function growCover(material, types, amount, tilt)
   pcall(function() cover:postApply() end)
 end
 
-function grass.apply()
+-- What grows on the ground: { material, types, tilt, flowers, flowerMaterial, share of flowers }
+local function summerPlants()
   if not scenetree.findObject(GRASS_MATERIAL) then
     loadJsonMaterialsFile(ART .. 'grass/main.materials.json')
   end
@@ -561,7 +586,19 @@ function grass.apply()
     end
     if not leafy then log('W', TAG, 'no ground plants from Jungle Rock Island, using plain grass') end
   end
+  return { material = leafy and leafy.material or GRASS_MATERIAL, types = leafy and leafy.types or OWN_GRASS, tilt = leafy and leafy.tilt or 60,
+    flowerMaterial = GRASS_MATERIAL, flowers = OWN_FLOWERS, share = 0.05 }
+end
 
+local function autumnPlants()
+  if not scenetree.findObject(AUTUMN_MATERIAL) then
+    loadJsonMaterialsFile(ART .. 'autumn/main.materials.json')
+  end
+  return { material = AUTUMN_MATERIAL, types = AUTUMN_PLANTS, tilt = 60, flowerMaterial = AUTUMN_MATERIAL, flowers = AUTUMN_FLOWERS, share = 0.03 }
+end
+
+function grass.apply()
+  local grow = isAutumn() and autumnPlants() or summerPlants()
   local layers = {}
   for _, kind in ipairs({ 'lush', 'moss' }) do -- ground before rocks, large before small
     for _, layer in ipairs(terrainLayers()) do
@@ -581,12 +618,11 @@ function grass.apply()
   end
   local flowers = {}
   for _, layer in ipairs(layers) do
-    growCover(leafy and leafy.material or GRASS_MATERIAL, on(layer, leafy and leafy.types or OWN_GRASS, {}),
-      layer.kind == 'moss' and 0.5 or 1, leafy and leafy.tilt or 60)
-    on(layer, OWN_FLOWERS, flowers)
+    growCover(grow.material, on(layer, grow.types, {}), layer.kind == 'moss' and 0.5 or 1, grow.tilt)
+    on(layer, grow.flowers, flowers)
   end
   -- one object for all flowers: a plant whose ground does not match is dropped, so the count grows with the layers
-  if settings.flowers and #layers > 0 then growCover(GRASS_MATERIAL, flowers, 0.05 * #layers, 60) end
+  if settings.flowers and #layers > 0 then growCover(grow.flowerMaterial, flowers, grow.share * #layers, 60) end
   counts.grass = #layers
 end
 
@@ -605,13 +641,21 @@ local PLANTS = { 'grass', 'bush', 'shrub', 'leaf', 'leaves', 'foliage', 'plant',
   'groundcover', 'vegetation', 'sage', 'reed', 'crop', 'wheat', 'branch', 'needles' }
 local DRY = { 'dry', 'dead', 'desert', 'brown', 'autumn', 'fall', 'utah', 'sage', 'wheat', 'tumble', 'winter' }
 
--- Green tint for a plant material, or nil when it is not a plant. `text` is its name and texture path.
-function M.plantTint(text, alphaTest)
+local EVERGREEN = { 'pine', 'spruce', 'conifer', 'juniper', 'douglas', 'redwood', 'sequoia', 'hemlock', 'cypress', 'cedar',
+  'needle', 'palm', 'tropical', 'cactus', 'yucca', 'agave', 'ivy' }
+
+-- Tint for a plant material, green or for autumn golden, or nil to leave it alone. `text` is its name and texture path.
+function M.plantTint(text, alphaTest, golden)
   text = text:lower()
   if not alphaTest or text:find('vehicles/', 1, true) or text:find(TAG:lower(), 1, true) then return nil end
   if text:find('jungle_rock_island', 1, true) then return nil end -- green already, and our palms come from there
   -- the level's own folder name says nothing about one material, and a street is not a tree
-  if not hasAny(text:gsub('levels/[^/]+/', ''):gsub('street', ''), PLANTS) then return nil end
+  local path = text:gsub('levels/[^/]+/', ''):gsub('street', '')
+  if not hasAny(path, PLANTS) then return nil end
+  if golden then
+    if hasAny(path, EVERGREEN) then return nil end
+    return hasAny(text, DRY) and { 1.25, 1.0, 0.55 } or { 2.2, 1.25, 0.4 }
+  end
   if hasAny(text, DRY) then return { 0.60, 1.0, 0.48 } end
   return { 0.86, 1.0, 0.76 }
 end
@@ -630,7 +674,7 @@ end
 
 local greenery = {}
 
-function greenery.key() return settings.plants and 'on' end
+function greenery.key() return settings.plants and 'season ' .. settings.season end
 
 function greenery.apply()
   flushPlants(math.huge) -- a revert may still be waiting, its values must be back before they are read again
@@ -638,7 +682,7 @@ function greenery.apply()
     local pbr = (tonumber(field(mat, 'version')) or 1) >= 1.5
     local text = (mat:getName() or '') .. ' ' .. field(mat, pbr and 'baseColorMap' or 'colorMap')
     local alphaTest = field(mat, 'alphaTest')
-    local tint = M.plantTint(text, alphaTest == '1' or alphaTest == 'true')
+    local tint = not autumn.ours[mat:getName() or ''] and M.plantTint(text, alphaTest == '1' or alphaTest == 'true', isAutumn())
     if tint then
       local name = pbr and 'baseColorFactor' or 'diffuseColor'
       local before = field(mat, name)
@@ -668,40 +712,67 @@ end
 
 -- sky -----------------------------------------------------------------------------------------
 
+-- What a season makes of each value, by the names of the game's getters and setters
 local ENV = {
-  { name = 'cloud', get = 'getCloudCover', set = 'setCloudCover', summer = function(v) return math.min(v, 0.15) end },
-  { name = 'fog', get = 'getFogDensity', set = 'setFogDensity', summer = function(v) return v * 0.5 end },
+  { get = 'getCloudCover', set = 'setCloudCover', summer = function(v) return math.min(v, 0.15) end,
+    autumn = function(v) return math.max(0.3, math.min(v, 0.42)) end },
+  { get = 'getFogDensity', set = 'setFogDensity', summer = function(v) return v * 0.5 end,
+    autumn = function(v) return math.max(v, 0.00045) end },  -- haze over the far hills, one sees some 8 km
+  { get = 'getCloudCirrusCoverage', set = 'setCloudCirrusCoverage', autumn = function(v) return math.max(v, 0.5) end },
+  { get = 'getCloudCirrusDensity', set = 'setCloudCirrusDensity', autumn = function(v) return math.max(v, 0.4) end },
 }
+local GOLDEN_HOUR = 0.195  -- 0 is noon, 0.245 sunset
 
 -- The getters return more than one value in some game versions, so only the first may reach tonumber
 local function read(e)
-  local value = core_environment[e.get]()
+  local get = core_environment[e.get]
+  if not get then return nil end
+  local value = get()
   return tonumber(value)
+end
+
+local function timeOfDay()
+  local tod = core_environment.getTimeOfDay()
+  return tod and tonumber(tod.time)
+end
+
+-- 0.7 of the way from noon to sunset is afternoon and 0.94 evening, wherever and whenever the map is
+local function goldenHour()
+  local ok, from, to = pcall(function()
+    return core_environment.getSolarTimeOfDayValue('afternoon'), core_environment.getSolarTimeOfDayValue('evening')
+  end)
+  from, to = ok and tonumber(from), ok and tonumber(to)
+  return from and to and from < to and from + (to - from) * 0.4 or GOLDEN_HOUR
 end
 
 local sky = {}
 
-function sky.key() return settings.sky and 'on' end
+function sky.key() return settings.sky and 'season ' .. settings.season end
 
 function sky.apply()
-  for _, e in ipairs(ENV) do
-    local before = read(e)
+  for i, e in ipairs(ENV) do
+    local change = e[isAutumn() and 'autumn' or 'summer']
+    local before = change and read(e)
     if before then
-      core_environment[e.set](e.summer(before))
-      env[e.name] = { before = before, set = read(e) or e.summer(before) }
+      core_environment[e.set](change(before))
+      env[i] = { before = before, set = read(e) or change(before) }
     end
+  end
+  local time = isAutumn() and timeOfDay()
+  if time and (time < 0.25 or time > 0.75) then -- the night stays night
+    core_environment.setTimeOfDay({ time = goldenHour() })
+    env.time = { before = time, set = timeOfDay() }
   end
 end
 
 function sky.revert()
-  for _, e in ipairs(ENV) do
-    local was = env[e.name]
-    local now = was and read(e)
-    -- a value the player changed in the meantime stays theirs
-    if now and math.abs(now - was.set) <= math.abs(was.set) * 0.01 + 1e-7 then
-      core_environment[e.set](was.before)
-    end
+  -- a value the player changed in the meantime stays theirs
+  local function untouched(now, was) return now and math.abs(now - was.set) <= math.abs(was.set) * 0.01 + 1e-7 end
+  for i, e in ipairs(ENV) do
+    local was = env[i]
+    if was and untouched(read(e), was) then core_environment[e.set](was.before) end
   end
+  if env.time and untouched(timeOfDay(), env.time) then core_environment.setTimeOfDay({ time = env.time.before }) end
   env = {}
 end
 
@@ -724,7 +795,7 @@ function trees.revert() jungle.putBack() end
 local palms = {}
 
 function palms.key()
-  return settings.jungle > 0 and table.concat({ settings.jungle, tostring(settings.swapTrees),
+  return settings.jungle > 0 and table.concat({ settings.season, settings.jungle, tostring(settings.swapTrees),
     tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
@@ -744,7 +815,7 @@ end
 function palms.apply()
   local chances = {}
   for i, kind in pairs(greenGround()) do chances[i] = kind == 'moss' and 0.4 or 1 end
-  jungle.grow({ level = settings.jungle, kinds = chances })
+  jungle.grow({ level = settings.jungle, autumn = isAutumn(), kinds = chances })
 end
 
 function palms.revert() jungle.clear() end
@@ -759,19 +830,30 @@ end
 function marks.apply() tracks.start(greenGround()) end
 function marks.revert() tracks.stop() end
 
+-- falling leaves ------------------------------------------------------------------------------
+
+local falling = {}
+
+function falling.key() return isAutumn() and settings.leaves and 'on' end
+function falling.apply() leaves.start() end
+function falling.revert() leaves.stop() end
+
 -- control -------------------------------------------------------------------------------------
 
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
+-- autumn: its label in autumn
 local PARTS = {
-  { name = 'terrain', part = terrain, label = 'Green ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
+  { name = 'terrain', part = terrain, label = 'Green ground', autumn = 'Golden ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'water', part = waters, label = 'Water', settings = { water = true } },
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
-  { name = 'jungle', part = palms, label = 'Palms', settings = { swapTrees = true, jungle = true } },
-  { name = 'plants', part = greenery, label = 'Green bushes', settings = { plants = true } },
+  { name = 'jungle', part = palms, label = 'Palms', autumn = 'Autumn trees', settings = { swapTrees = true, jungle = true } },
+  { name = 'plants', part = greenery, label = 'Green bushes', autumn = 'Golden bushes', settings = { plants = true } },
   { name = 'tracks', part = marks, label = 'Tyre tracks', settings = { tracks = true, terrain = true } },
+  { name = 'leaves', part = falling, label = 'Falling leaves', settings = { leaves = true } },
 }
+local function labelOf(p) return isAutumn() and p.autumn or p.label end
 
 local function attempt(what, fn, ...)
   local ok, err = pcall(fn, ...)
@@ -785,7 +867,7 @@ end
 local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
   local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
-    needsReload = needsReload, left = jungle.left, busy = change and (change.part and change.part.label or 'FPS') or nil }
+    needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -824,7 +906,7 @@ local function sync()
     return
   end
   local last = change
-  change = { todo = todo, label = settings.enabled and 'Before' or 'Summer off' }
+  change = { todo = todo, label = settings.enabled and 'Before' or isAutumn() and 'Autumn off' or 'Summer off' }
   if last and last.part and active[last.part.name] then
     change.part, change.fps = last.part, last.fps -- not measured yet
   else
@@ -869,7 +951,7 @@ local function ruined(fps)
 end
 
 local function giveUp(fps)
-  note(change.part.label, fps, true)
+  note(labelOf(change.part), fps, true)
   for _, p in ipairs(PARTS) do
     -- without the palms the old trees have to come back
     if p == change.part or (change.part.name == 'jungle' and p.name == 'trees') then
@@ -883,9 +965,11 @@ local function giveUp(fps)
   sendState()
 end
 
--- One frame of a change: `took` seconds long, `working` while a part still loads or plants
-local function step(took, working)
+-- One frame of a change: `took` seconds long, `working` while a part still loads or plants, `loading` when it was
+-- long because of a new shape
+local function step(took, working, loading)
   if working then
+    if loading then return end
     local slow = took > 0.1
     change.slow, change.slowTime = slow and change.slow + 1 or 0, slow and change.slowTime + took or 0
     -- a single long frame is loading, many in a row are not
@@ -904,7 +988,7 @@ local function step(took, working)
   table.sort(change.frames)
   local fps = 1 / math.max(0.001, change.frames[math.ceil(#change.frames / 2)])
   if ruined(fps) then return giveUp(fps) end
-  note(change.part and change.part.label or change.label, fps)
+  note(change.part and labelOf(change.part) or change.label, fps)
   if not change.part and change.fps and fps < BAD_FPS and fps < BAD_SHARE * change.fps then needsReload = true end
   if not next(active) and change.label == 'Before' then normalFps = fps end
   change.fps = fps
@@ -924,8 +1008,8 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4 }
-local function clampLevel(key, value) return math.max(0, math.min(HIGHEST[key], math.floor(value))) end
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2 }
+local function clampLevel(key, value) return math.max(key == 'season' and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
@@ -947,7 +1031,7 @@ function M.set(key, value)
   if HIGHEST[key] then value = clampLevel(key, value) end
   settings[key] = value
   for _, p in ipairs(PARTS) do
-    if p.settings[key] or key == 'enabled' or key == 'guard' then blocked[p.name] = nil end
+    if p.settings[key] or key == 'enabled' or key == 'guard' or key == 'season' then blocked[p.name] = nil end
   end
   jsonWriteFile(SETTINGS_FILE, settings, true)
   startTimer = nil
@@ -970,7 +1054,7 @@ end
 
 -- For bug reports: writes what the mod sees on this map to the console and beamng.log
 function M.report()
-  log('I', TAG, 'version ' .. VERSION)
+  log('I', TAG, 'version ' .. VERSION .. ', ' .. (isAutumn() and 'autumn' or 'summer') .. ', trees without autumn colours: ' .. autumn.green)
   for _, layer in ipairs(terrainLayers()) do
     local set = layer.set ~= '' and scenetree.findObject(layer.set)
     log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s%s, set "%s" base %s macro %s detail %s, now %s', layer.name,
@@ -978,7 +1062,7 @@ function M.report()
       set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
-  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
+  log('I', TAG, 'ground plants: ' .. (isAutumn() and AUTUMN_MATERIAL or leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
   for _, class in ipairs({ 'River', 'WaterBlock', 'WaterPlane' }) do log('I', TAG, class .. ': ' .. #objectsOf(class)) end
   log('I', TAG, 'water with a summer colour: ' .. water.count)
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
@@ -1023,7 +1107,7 @@ function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
-  local working = #plantQueue > 0 or jungle.busy
+  local working, loading = #plantQueue > 0 or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
   elseif jungle.busy then
@@ -1033,7 +1117,11 @@ function M.onUpdate(dtReal)
       log('E', TAG, lastError)
     end
   end
-  if change then step(took, working) end
+  if active.leaves and not attempt('falling leaves', leaves.update, dtReal) then
+    switchOff(PARTS[#PARTS])
+    sendState()
+  end
+  if change then step(took, working, loading) end
   if startTimer then
     startTimer = startTimer - dtReal
     if startTimer <= 0 then

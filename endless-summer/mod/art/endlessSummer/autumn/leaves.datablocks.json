@@ -1,0 +1,18 @@
+{
+  "endlessSummer_leaf_gold": {
+    "name": "endlessSummer_leaf_gold",
+    "class": "PrecipitationData",
+    "persistentId": "5c0f2b0a-6d1e-4c7b-9a34-1f0e6b7d2a01",
+    "dropTexture": "/art/endlessSummer/autumn/es_leaf_gold.color.png",
+    "dropsPerSide": 4,
+    "splashesPerSide": 1
+  },
+  "endlessSummer_leaf_rust": {
+    "name": "endlessSummer_leaf_rust",
+    "class": "PrecipitationData",
+    "persistentId": "5c0f2b0a-6d1e-4c7b-9a34-1f0e6b7d2a02",
+    "dropTexture": "/art/endlessSummer/autumn/es_leaf_rust.color.png",
+    "dropsPerSide": 4,
+    "splashesPerSide": 1
+  }
+}
