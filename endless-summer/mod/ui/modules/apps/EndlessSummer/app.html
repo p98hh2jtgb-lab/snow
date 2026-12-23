@@ -25,7 +25,7 @@
     <div class="steps">
       <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
       <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
-      <div class="info" ng-if="t && s.enabled && s.tracks">Tracks: {{ t.prints }} fresh, {{ t.roads }} old, {{ t.ms.toFixed(2) }} ms</div>
+      <div class="info" ng-if="t && s.enabled && s.tracks">Tracks: {{ t.prints }} fresh, {{ t.roads }} old, {{ t.ms.toFixed(2) }} ms ({{ t.lay.toFixed(2) }} + {{ t.road.toFixed(2) }})</div>
       <div class="version">Endless Summer {{ s.version }}</div>
     </div>
     <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>

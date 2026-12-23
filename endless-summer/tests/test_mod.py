@@ -8,7 +8,7 @@ MOD = Path(__file__).resolve().parent.parent / 'mod'
 Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
-objects, byName, nextId, calls = {}, {}, 0, { rebuild = 0, materialReload = 0, collision = 0 }
+objects, byName, nextId, calls = {}, {}, 0, { rebuild = 0, materialReload = 0, collision = 0, newMaterial = 0, set = 0, search = 0 }
 files, events, now = {}, {}, 0
 os.clock = function() now = now + 1e-6 return now end
 function frameTime() return 0.02 end
@@ -17,6 +17,8 @@ O.__index = O
 function O:getField(k) return self.f[k] or '' end
 function O:setField(k, i, v)
   assert(type(v) == 'string', k .. ' must be set as a string')
+  if self.name and k == 'material' then calls.newMaterial = calls.newMaterial + 1 end -- the engine builds it anew, slow
+  if self.name then calls.set = calls.set + 1 end
   if self.class == 'GroundCover' then self.f[k .. '#' .. i] = v else self.f[k] = v end
 end
 function O:getId() return self.id end
@@ -216,6 +218,7 @@ scenetree = {
   findObject = function(k) return byName[k] or objects[tonumber(k)] end,
   findObjectById = function(id) return objects[id] end,
   findClassObjects = function(class)
+    calls.search = calls.search + 1
     local out = {}
     for id = 1, nextId do if objects[id] and objects[id].class == class then out[#out + 1] = tostring(id) end end
     return out
@@ -747,6 +750,22 @@ class ModTest(unittest.TestCase):
         n = g.live()
         g.steer(0, 0, 100)
         self.assertLessEqual(g.live(), n)
+
+    def test_driving_does_no_slow_work(self):
+        """0.7 and 0.8 set the material of the decals again for every print: 3.6 ms per frame on the user's PC."""
+        g = self.car(0, 0, meadow=True)
+        g.drive(0, 0.5, 5)
+        before = (g.calls.newMaterial, g.calls.set, g.calls.search, g.calls.materialReload, g.calls.collision, g.calls.rebuild)
+        g.steer(0.5, 0, 200)
+        g.steer(0.5, 0.1, 200)
+        self.assertGreater(g.roadsMade, 20)
+        self.assertEqual((g.calls.newMaterial, g.calls.set, g.calls.search, g.calls.materialReload, g.calls.collision, g.calls.rebuild), before)
+        self.set('tracks', False)
+        self.set('tracks', True)
+        self.settle()
+        g.steer(0.5, 0, 50)
+        self.assertGreater(g.live(), 0)
+        self.assertEqual(g.calls.newMaterial, before[0] + 1)
 
     def test_donuts_do_not_fill_the_place_with_prints(self):
         g = self.car(0, 0, meadow=True)

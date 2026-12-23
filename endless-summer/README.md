@@ -4,13 +4,17 @@ BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island. They are used by path, not copied into the mod.
 
-**Status: 0.8, not tried in the game yet** (only against the fake engine in `tests/`). 0.7 was tried in the game on a Utah-like map with an 8 GB card: tyre tracks appear right behind the wheels, but the frame rate fell to 40 to 55 FPS while driving, with the CPU as the limit.
+**Status: 0.9, not tried in the game yet** (only against the fake engine in `tests/`). 0.8 was tried in the game on a Utah-like map with an 8 GB card: 97 FPS standing, about 60 while the tyres left tracks, back to normal within a second on asphalt. The panel showed 3.6 ms per frame for the tracks.
 
-New in 0.8:
+New in 0.9:
+
+- **Leaving tracks no longer slows the game down as it did.** 0.7 and 0.8 set the material of the prints again for every single one. In the open source version of the engine that builds the whole material anew each time. Now it is set once, when the tracks are switched on.
+- The panel splits the time for the tracks: all of it, and in brackets the prints and the old stretches.
+
+Since 0.8:
 
 - **Tyre tracks cost the same however far you drive.** The engine sorts and copies every decal near the camera for every frame, and 0.7 added about 3 per metre, up to 6000. Now only the last stretch behind the car is made of decals, a few hundred. About 20 m behind the car they turn into decal roads, which lie ready in video memory.
 - Looking up whether a wheel is on a road is about 30 times faster on big maps, and the roads are prepared while the mod switches on, not when the car gets there.
-- The panel shows what the tracks cost: fresh prints, old stretches and the time the mod itself needs per frame.
 
 Since 0.7:
 
@@ -32,7 +36,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.8**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.9**.
 
 A key can be bound under Options > Controls > Gameplay.
 

@@ -24,7 +24,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '0.8'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '0.9'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -896,7 +896,9 @@ function M.onPreRender(dtReal)
   local m = trackMeter
   m.time, m.frames, m.wait = m.time + clock() - from, m.frames + 1, m.wait - dtReal
   if m.wait <= 0 then
-    guihooks.trigger('EndlessSummerTracks', { prints = tracks.prints, roads = tracks.roads, ms = m.time / m.frames * 1000 })
+    local function ms(seconds) return seconds / m.frames * 1000 end
+    guihooks.trigger('EndlessSummerTracks', { prints = tracks.prints, roads = tracks.roads, ms = ms(m.time), lay = ms(tracks.layTime), road = ms(tracks.roadTime) })
+    tracks.layTime, tracks.roadTime = 0, 0
     trackMeter = { time = 0, frames = 0, wait = 2 }
   end
 end

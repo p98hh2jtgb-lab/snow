@@ -11,7 +11,10 @@
 local util = require('ge/extensions/endlessSummer/util')
 local sqrt, min, max, abs = math.sqrt, math.min, math.max, math.abs
 
-local M = { prints = 0, roads = 0 }
+local clock = os.clockhp or os.clock
+
+-- layTime, roadTime: seconds spent on prints and on roads since the panel asked last
+local M = { prints = 0, roads = 0, layTime = 0, roadTime = 0 }
 
 local MATERIAL_FILE = '/art/endlessSummer/tracks/main.materials.json'
 local PRINT, ROAD = 'endlessSummer_track_print', 'endlessSummer_track_road' -- materials
@@ -49,12 +52,11 @@ local wait = 0
 
 -- Prints and roads --------------------------------------------------------------------------------
 
-local function template()
+-- Only when the tracks are switched on, never while driving: the engine builds the material anew each time it is set.
+-- 0.7 and 0.8 set it for every print, which took milliseconds in every frame.
+local function makeTemplate()
   local data = scenetree.findObject(TEMPLATE)
-  if data then
-    data:setField('material', 0, PRINT)
-    return data
-  end
+  if data then return data:setField('material', 0, PRINT) end
   data = createObject('DecalData')
   -- pixel sizes: how small it looks when it fades out, more than 150 m away by Torque's formula
   for field, value in pairs({ material = PRINT, size = '1', renderPriority = '8', clippingAngle = '60',
@@ -63,18 +65,17 @@ local function template()
   end
   data.canSave = false
   data:registerObject(TEMPLATE)
-  return data
 end
 
 -- x, y: the middle. ux, uy: the way the wheel rolls. dx, dy: slope of the ground. Returns the id.
-local function lay(size, x, y, z, ux, uy, dx, dy)
+local function lay(template, size, x, y, z, ux, uy, dx, dy)
   local n = sqrt(1 + dx * dx + dy * dy)
   local nx, ny, nz = -dx / n, -dy / n, 1 / n
   local up = dx * ux + dy * uy
   local f = sqrt(1 + up * up)
   local fx, fy, fz = ux / f, uy / f, up / f
   local left = vec3(fz * ny - fy * nz, fx * nz - fz * nx, fy * nx - fx * ny) -- turns the tread the way the roads have it
-  local decal = Engine.Render.DecalMgr.addDecalTangent(vec3(x, y, z), vec3(nx, ny, nz), left, template(), size, -1, STAYS, 1)
+  local decal = Engine.Render.DecalMgr.addDecalTangent(vec3(x, y, z), vec3(nx, ny, nz), left, template, size, -1, STAYS, 1)
   if not decal then return nil end
   M.prints = M.prints + 1
   return decal.id
@@ -132,12 +133,16 @@ local function tidy(dt, x, y)
     if not old then break end
     local p = old.points[#old.points]
     if M.prints <= MAX_PRINTS and (p[1] - x) ^ 2 + (p[2] - y) ^ 2 < BEHIND * BEHIND then break end
+    local from = clock()
     table.remove(finished, 1)
     fading[#fading + 1] = { ids = old.ids, left = BOTH }
     makeRoad(old)
+    M.roadTime = M.roadTime + clock() - from
   end
   for _, f in ipairs(fading) do f.left = f.left - dt end
+  local from = clock()
   while fading[1] and fading[1].left <= 0 do erase(table.remove(fading, 1).ids) end
+  M.layTime = M.layTime + clock() - from
 end
 
 -- Wheels ------------------------------------------------------------------------------------------
@@ -258,7 +263,7 @@ local function pressed(side, x, y, ux, uy)
   return false
 end
 
-local function roll(w, veh, terrain, at, hub)
+local function roll(w, veh, terrain, template, at, hub)
   local a, b = veh:getNodePosition(w.a), veh:getNodePosition(w.b)
   local x, y, z = hub.x + (a.x + b.x) / 2, hub.y + (a.y + b.y) / 2, hub.z + (a.z + b.z) / 2
   local function height(px, py)
@@ -306,7 +311,9 @@ local function roll(w, veh, terrain, at, hub)
         finish(w)
         s = nil
       end
-      local id = lay(w.width, cx, cy, height(cx, cy) or ground, ux, uy, dx, dy)
+      local from = clock()
+      local id = lay(template, w.width, cx, cy, height(cx, cy) or ground, ux, uy, dx, dy)
+      M.layTime = M.layTime + clock() - from
       if id then
         if not s then
           s = { ids = {}, points = { { fromX, fromY, height(fromX, fromY) or ground } }, width = w.width }
@@ -325,6 +332,7 @@ end
 -- greenGround: terrain material index -> true
 function M.start(greenGround)
   if not scenetree.findObject(PRINT) or not scenetree.findObject(ROAD) then loadJsonMaterialsFile(MATERIAL_FILE) end
+  makeTemplate()
   green, roads, car, wait = greenGround, nil, nil, 0
 end
 
@@ -344,8 +352,8 @@ end
 -- Called right before a frame is drawn, when the car already stands where the picture will show it.
 function M.update(dt)
   if not green then return end
-  local veh, terrain = be:getPlayerVehicle(0), core_terrain.getTerrain()
-  if not veh or not terrain then
+  local veh, terrain, template = be:getPlayerVehicle(0), core_terrain.getTerrain(), scenetree.findObject(TEMPLATE)
+  if not veh or not terrain or not template then
     for _, w in pairs(car and car.wheels or {}) do finish(w) end
     car = nil
     return
@@ -357,7 +365,7 @@ function M.update(dt)
     lookAtCar(veh)
   end
   local at, hub = vec3(0, 0, 0), veh:getPosition()
-  for _, w in pairs(car.wheels) do roll(w, veh, terrain, at, hub) end
+  for _, w in pairs(car.wheels) do roll(w, veh, terrain, template, at, hub) end
   tidy(dt, hub.x, hub.y)
   if ready < #roads then -- one per frame, before the car gets there
     ready = ready + 1
