@@ -3,8 +3,8 @@
   "name": "Endless Summer",
   "types": ["ui.apps.categories.utility"],
   "description": "Turn any map into a green jungle: palms, leafy ground and summer sky, even in the desert",
-  "css": {"left": "20px", "top": "120px", "width": "260px", "height": "610px"},
+  "css": {"left": "20px", "top": "120px", "width": "260px", "height": "660px"},
   "author": "p98hh2jtgb-lab",
-  "version": "1.0",
+  "version": "1.1",
   "directive": "endlessSummer"
 }

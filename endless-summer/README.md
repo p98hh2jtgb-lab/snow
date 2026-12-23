@@ -1,12 +1,17 @@
 # Endless Summer
 
-BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow included: green ground covered with low leafy plants, palms and tropical bushes everywhere, a clear sky. Dirt roads become asphalt, gravel or dark soil, or stay as they are. Paved roads and beaches stay. Everything goes back when it is switched off.
+BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow included: green ground covered with low leafy plants, palms and tropical bushes everywhere, a clear sky. Dirt roads become asphalt, gravel or dark soil, or stay as they are. Muddy rivers turn turquoise, blue or green. Paved roads and beaches stay. Everything goes back when it is switched off.
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island. They are used by path, not copied into the mod.
 
-**Status: 1.0, not tried in the game yet** (only against the fake engine in `tests/`). 0.9 was tried in the game on a Utah-like map with an 8 GB card: 91 FPS with everything on, and driving on grass no longer costs frames.
+**Status: 1.1, not tried in the game yet** (only against the fake engine in `tests/`). 1.0 was tried in the game on a Utah-like map: the dirt roads turned to asphalt as they should. 0.9 ran at 91 FPS there with everything on, on an 8 GB card.
 
-New in 1.0:
+New in 1.1:
+
+- **Rivers and water** can be **Lagoon** (turquoise, the default), **Blue**, **Green** or **As is**. It works on rivers, lakes and the sea. Waterfalls stay white. Depth, current and how cars float do not change.
+- The panel says how many rivers and other waters the map has. A dry river bed has none, so nothing changes there.
+
+Since 1.0:
 
 - **Dirt roads** can be **Asphalt** (the default), **Gravel**, **Soil** (dark, like a jungle path) or **As is**. With asphalt and gravel the tyres get the grip that goes with it, and asphalt gives no dust.
 - Two things change: the ground materials that are dirt roads (named like one, or lying mostly under the map's roads), and the dirt drawn on the ground as decal roads, such as tyre ruts. The decal roads keep their shape and get the colour of the new road.
@@ -41,7 +46,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.0**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.1**.
 
 A key can be bound under Options > Controls > Gameplay.
 
@@ -57,6 +62,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - Low plants grow on the four largest green materials of a map.
 - An old dirt decal that has its picture and its shape in one file can only be tinted, so it may not match the new road exactly.
 - The dirt edge that belongs to a paved road stays as it is.
+- The colour of water changes for the whole map, also for ponds that are meant to be dirty.
 - Palm trunks stop a car, bushes do not.
 
 ## If something looks wrong

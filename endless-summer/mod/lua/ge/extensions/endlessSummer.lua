@@ -8,6 +8,7 @@
 --   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
+--   water    rivers, lakes and the sea get a summer colour (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
@@ -16,6 +17,7 @@
 local util = require('ge/extensions/endlessSummer/util')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local tracks = require('ge/extensions/endlessSummer/tracks')
+local water = require('ge/extensions/endlessSummer/water')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
 
 local M = {}
@@ -25,7 +27,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.0'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.1'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -47,6 +49,7 @@ local DEFAULTS = {
   flowers = true,
   plants = true,
   sky = true,
+  water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
   tracks = true,    -- tyre tracks on the green ground
   guard = true,     -- switch off a part that ruins the frame rate
 }
@@ -111,7 +114,7 @@ local env = {}        -- field -> { before, set }
 local startTimer = nil
 local lastError = nil
 local grounds = { roads = '', alone = '' } -- names of the ground materials that became a road and that were left alone
-local counts = { terrain = 0, roads = 0, decals = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
+local counts = { water = 0, terrain = 0, roads = 0, decals = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
 local clock = os.clockhp or os.clock
 
 -- helpers -------------------------------------------------------------------------------------
@@ -702,6 +705,14 @@ function sky.revert()
   env = {}
 end
 
+-- water ---------------------------------------------------------------------------------------
+
+local waters = {}
+
+function waters.key() return settings.water > 0 and settings.water end
+function waters.apply() water.apply(settings.water) end
+function waters.revert() water.revert() end
+
 -- jungle --------------------------------------------------------------------------------------
 
 local trees = {}
@@ -754,6 +765,7 @@ function marks.revert() tracks.stop() end
 local PARTS = {
   { name = 'terrain', part = terrain, label = 'Green ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
+  { name = 'water', part = waters, label = 'Water', settings = { water = true } },
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
   { name = 'jungle', part = palms, label = 'Palms', settings = { swapTrees = true, jungle = true } },
@@ -771,7 +783,7 @@ local function attempt(what, fn, ...)
 end
 
 local function sendState()
-  counts.jungle, counts.oldTrees = jungle.planted, jungle.taken
+  counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
   local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and change.part.label or 'FPS') or nil }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
@@ -923,7 +935,7 @@ local function loadSettings()
     if type(value) ~= type(default) then value = default end
     settings[key] = value
   end
-  for _, key in ipairs({ 'grass', 'jungle', 'roads' }) do settings[key] = clampLevel(settings[key]) end
+  for _, key in ipairs({ 'grass', 'jungle', 'roads', 'water' }) do settings[key] = clampLevel(settings[key]) end
 end
 
 function M.set(key, value)
@@ -966,6 +978,8 @@ function M.report()
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
   log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
+  for _, class in ipairs({ 'River', 'WaterBlock', 'WaterPlane' }) do log('I', TAG, class .. ': ' .. #objectsOf(class)) end
+  log('I', TAG, 'water with a summer colour: ' .. water.count)
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do

@@ -39,6 +39,10 @@ end
 function O:flush() end
 function O:reload() calls.materialReload = calls.materialReload + 1 end
 function O:postApply() end
+function O:getNodeCount() return #self.nodes end
+function O:getNodePosition(i) return self.nodes[i + 1] end
+function O:getNodeWidth() return 40 end
+function O:reloadTextures() assert(self.f.depthGradientTex) self.strip = self.f.depthGradientTex calls.water = (calls.water or 0) + 1 end
 function O:addObject() end
 function O:setHidden(v) self.f.hidden = v and '1' or '' end
 function O:isHidden() return self.f.hidden == '1' end
@@ -67,7 +71,12 @@ function O:regenerate() assert(#self.edges >= 2 and not self.since) self.since =
 function O:getMiddleEdgePosition(i) return self.edges[i + 1] end
 function O:getLeftEdgePosition(i) local e = self.edges[i + 1] return vec3(e.x + self.half, e.y, 0) end
 function O:getData() return self end
-function O:getItems() local out = {} for _, i in pairs(self.items) do out[#out + 1] = i end return out end
+function O:getItems()
+  local out = {}
+  for _, i in pairs(self.items) do out[#out + 1] = i end
+  table.sort(out, function(a, b) if a.pos.x ~= b.pos.x then return a.pos.x < b.pos.x end return a.pos.y < b.pos.y end) -- always the same order
+  return out
+end
 function O:createNewItem(data, m, scale)
   assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.dae$'))
   local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale,
@@ -285,6 +294,12 @@ function level(size, water)
   end
   createObject('Forest'):registerObject('theForest')
   if water then createObject('WaterPlane', 'sea').pos = vec3(0, 0, water) end
+  -- Utah's river, and a waterfall
+  for name, ripple in pairs({ theRiver = 'levels/Utah/art/water/ripple4.dds', theFall = 'core/art/water/waterfall_foam_n.dds' }) do
+    local river = createObject('River', name, { baseColor = '248 208 169 255', depthGradientMax = '5', waterFogDensity = '2', waterFogDensityOffset = '0',
+      depthGradientTex = '/levels/Utah/art/water/depthcolor_ramp.png', underwaterColor = '148 119 80 240', rippleTex = ripple, reflectivity = '0.5', flowMagnitudePhysics = '2.75' })
+    river.strip, river.nodes = river.f.depthGradientTex, { vec3(-512, 400, 5), vec3(-300, 400, 5) } -- 40 m wide
+  end
   createObject('Material', 'dry_bush', { version = '1.5', alphaTest = '1', baseColorFactor = '1 0.5 1 1', baseColorMap = '/levels/x/art/bush.png' })
   createObject('Material', 'palm_leaves', { alphaTest = '1', diffuseColor = '1 1 1 1', colorMap = 'x.dds' })
   createObject('Material', 'street_sign', { version = '1.5', alphaTest = '1', baseColorFactor = '1 1 1 1', baseColorMap = '/levels/tree_valley/art/sign.png' })
@@ -482,7 +497,7 @@ class ModTest(unittest.TestCase):
         g = self.start()
         self.set('enabled', True)
         self.settle()
-        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes', 'Tyre tracks')])
+        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Water', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes', 'Tyre tracks')])
         self.assertEqual((g.lastState.steps[1].fps, g.lastState.steps[1].wait), (50, 61))
         self.assertEqual(g.lastState.version, json.loads((MOD / 'ui/modules/apps/EndlessSummer/app.json').read_text())['version'])
         g.jungleItemsPlanted()
@@ -883,6 +898,37 @@ class ModTest(unittest.TestCase):
             self.assertTrue(self.g.M.isDirt(name), name)
         for name in ('utah_asphalt_road_dirt_edge', 'm_line_white', 'm_mud_water', 'railway_gravel', 'endlessSummer_track_road', 'road_invisible', ''):
             self.assertFalse(self.g.M.isDirt(name), name)
+
+    def test_water(self):
+        g = self.start(water=-5)
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.assertFalse([p for p in self.grow() if p.pos.x < -300 and abs(p.pos.y - 400) < 20])  # no palms in the river
+        river, fall, sea = (g.byName[n] for n in ('theRiver', 'theFall', 'sea'))
+        self.assertEqual(g.lastState.counts.water, 2)
+        rebuilds = g.calls.rebuild
+        for n, look in enumerate(('lagoon', 'blue', 'green'), 1):
+            self.set('water', n)
+            self.settle()
+            for w in (river, sea):
+                self.assertEqual(w.strip, f'/art/endlessSummer/water/es_water_{look}_b.color.png')  # the picture on screen
+                with Image.open(MOD / w.strip.lstrip('/')) as img:
+                    self.assertEqual((img.size, img.mode), ((256, 16), 'RGB'))
+            self.assertEqual((river.f['baseColor'], river.f['depthGradientMax'], river.f['reflectivity'], river.f['flowMagnitudePhysics']), ('255 255 255 255', '15', '0.35', '2.75'))
+            self.assertEqual(fall.f['baseColor'], '248 208 169 255')
+        self.assertEqual(g.calls.rebuild, rebuilds)  # the ground has nothing to do with it
+        self.set('water', 0)
+        self.assertEqual((river.strip, river.f['waterFogDensity'], g.lastState.counts.water), ('/levels/Utah/art/water/depthcolor_ramp.png', '2', 0))
+        self.set('water', 2)
+        self.settle()
+        g.M.onEditorBeforeSaveLevel()
+        self.assertEqual(river.f['baseColor'], '248 208 169 255')
+        g.M.onEditorAfterSaveLevel()
+        self.settle()
+        self.assertIn('es_water_blue', river.strip)
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
 
     def test_dirt_roads(self):
         g = self.start()

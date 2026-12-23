@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS, TRACKS, ROADS = ART / 'terrain', ART / 'grass', ART / 'tracks', ART / 'roads'
+TERRAIN, GRASS, TRACKS, ROADS, WATER = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water'))
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -193,6 +193,22 @@ def roads():
         Image.fromarray(np.clip(colour + 0.5, 0, 255).astype(np.uint8), 'RGB').save(ROADS / f'es_road_{name}_b.color.png', optimize=True)
 
 
+# The colours of water from the shore to the deep: (how deep, colour)
+WATER_LOOKS = {
+    'lagoon': ((0, (160, 222, 204)), (0.12, (92, 206, 196)), (0.4, (34, 172, 184)), (1, (14, 122, 158))),
+    'blue': ((0, (122, 180, 204)), (0.12, (60, 132, 182)), (0.4, (26, 96, 160)), (1, (12, 60, 122))),
+    'green': ((0, (142, 182, 132)), (0.12, (76, 142, 98)), (0.4, (38, 116, 78)), (1, (18, 78, 56))),
+}
+
+
+def water():
+    x = np.linspace(0, 1, 256)
+    for name, stops in WATER_LOOKS.items():
+        row = np.stack([np.interp(x, [s[0] for s in stops], [s[1][i] for s in stops]) for i in range(3)], 1)
+        img = np.repeat((row + 0.5).astype(np.uint8)[None], 16, 0)
+        Image.fromarray(img, 'RGB').save(WATER / f'es_water_{name}_b.color.png', optimize=True)
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -203,12 +219,11 @@ def icon():
 
 
 if __name__ == '__main__':
-    TERRAIN.mkdir(parents=True, exist_ok=True)
-    GRASS.mkdir(parents=True, exist_ok=True)
-    TRACKS.mkdir(parents=True, exist_ok=True)
-    ROADS.mkdir(parents=True, exist_ok=True)
+    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER):
+        folder.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
     tracks()
     icon()
     roads()
+    water()
