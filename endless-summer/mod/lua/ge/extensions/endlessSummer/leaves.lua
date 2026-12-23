@@ -25,7 +25,7 @@ local FIELDS = {
 
 local ROOF = 40 -- metres, no leaves fall under a tunnel, bridge or roof up to this height
 
-local wait, hidden = 0, false
+local wait, hidden, covered = 0, false, 0
 
 local function each(fn)
   for _, kind in ipairs(KINDS) do
@@ -38,7 +38,7 @@ function M.stop() each(function(obj) obj:delete() end) end
 
 function M.start()
   M.stop()
-  wait, hidden = 0, false
+  wait, hidden, covered = 0, false, 0
   for _, kind in ipairs(KINDS) do
     if not scenetree.findObject(kind.data) then loadJsonMaterialsFile(FILE) end -- it reads any kind of object
     if not scenetree.findObject(kind.data) then error('the game did not load ' .. FILE) end
@@ -63,7 +63,9 @@ function M.update(dt)
   local tod = core_environment.getTimeOfDay()
   local time = tod and tonumber(tod.time)
   local night = time ~= nil and time > 0.26 and time < 0.74
-  local hide = night or castRayStatic(core_camera.getPosition(), vec3(0, 0, 1), ROOF) < ROOF
+  local roof = castRayStatic(core_camera.getPosition(), vec3(0, 0, 1), ROOF) < ROOF
+  covered = roof and covered + 1 or 0 -- a beam that one drives under is no roof
+  local hide = night or covered >= 2
   if hide == hidden then return end
   hidden = hide
   each(function(obj) obj:setHidden(hide) end)

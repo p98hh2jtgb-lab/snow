@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water', 'autumn'))
+TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE = (ART / name for name in ('terrain', 'grass', 'tracks', 'roads', 'water', 'autumn', 'bridge'))
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -415,6 +415,68 @@ def autumn():
     falling_leaves()
 
 
+def bridge_picture(arr, name, kind, size=1024):
+    img = Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8), 'RGB')
+    img.resize((size, size), Image.LANCZOS).save(BRIDGE / f'es_bridge_{name}.{kind}.png', optimize=True)
+
+
+def bridge():
+    """The new look of a bridge. Every picture is the same upside down, whichever way the engine counts v."""
+    global rng
+    rng = np.random.default_rng(41)
+    v, u = np.mgrid[0:N, 0:N] / N
+
+    # the road: as wide as the picture, 12 m long. A double yellow line in the middle, white ones at the edges
+    grain, blots = noise(0.8), noise(30)
+    tyres = sum(np.exp(-((u - m) / 0.045) ** 2) for m in (0.16, 0.36, 0.64, 0.84))
+    tone = 47 + 6 * grain + 2.5 * blots + 5 * tyres
+    road = np.dstack((tone, tone * 1.01, tone * 1.05))
+    height = 0.5 * noise(1.2)
+    worn = np.clip(0.93 + 0.05 * noise(3) + 0.03 * grain, 0.7, 1)
+    for middle, wide, colour in ((0.4862, 0.0115, (228, 164, 34)), (0.5138, 0.0115, (228, 164, 34)), (0.042, 0.015, (226, 226, 220)), (0.958, 0.015, (226, 226, 220))):
+        line = np.clip((wide / 2 - np.abs(u - middle)) * N + 0.5, 0, 1) * worn
+        road = road * (1 - line[..., None]) + np.array(colour, float) * (0.94 + 0.04 * grain[..., None]) * line[..., None]
+        height = height * (1 - 0.7 * line)
+    bridge_picture(road, 'road_b', 'color')
+    bridge_picture(normals(height), 'road_nm', 'normal')
+
+    # light stone, 2 m long. Round v = 0 a wall from top to bottom with a sunk panel, round v = 0.5 plain
+    def smooth(d, soft):
+        return np.clip(d / soft + 0.5, 0, 1)
+    w = np.abs((v + 0.5) % 1 - 0.5)                     # distance from v = 0
+    x = np.abs(u - 0.5)                                 # distance from the middle of the panel
+    sunk = np.minimum(smooth(0.43 - x, 0.012), smooth(0.155 - w, 0.012))
+    inner = np.minimum(smooth(0.395 - x, 0.012), smooth(0.12 - w, 0.012))
+    joint = smooth(0.0035 - np.minimum(u, 1 - u), 0.004)
+    joint = np.maximum(joint, smooth(0.0035 - np.abs(w - 0.25), 0.004))
+    speck = noise(0.9)
+    tone = 1 + 0.035 * speck + 0.035 * noise(25) + 0.02 * noise(4)
+    stone = np.array((199, 188, 168), float) * tone[..., None]
+    stone *= (1 - 0.17 * (sunk - inner) - 0.42 * joint)[..., None]
+    height = 5 * (1 - sunk) + 4 * inner - 4 * joint + 0.35 * speck
+    bridge_picture(stone, 'stone_b', 'color')
+    bridge_picture(normals(gaussian_filter(height, 1, mode='wrap')), 'stone_nm', 'normal')
+
+    # painted steel: rivets along both edges, three grooves in the middle, a seam. u = 0.2, v = 0.5 stays plain
+    height, shade = np.zeros((N, N)), np.zeros((N, N))
+    for ru in (0.06, 0.94):
+        for k in range(8):
+            d = np.hypot(u - ru, (v - (k + 0.5) / 8 + 0.5) % 1 - 0.5)
+            height += 7 * np.sqrt(np.clip(1 - (d / 0.016) ** 2, 0, 1))
+            shade -= 0.16 * np.exp(-((d - 0.019) / 0.006) ** 2)
+    for m in (0.36, 0.5, 0.64):
+        groove = smooth(0.036 - np.abs(u - m), 0.016)
+        height -= 6 * groove
+        shade -= 0.17 * groove
+    seam = smooth(0.003 - np.minimum(v, 1 - v), 0.004)
+    height -= 4 * seam
+    shade -= 0.25 * seam
+    dirt = 0.02 * noise(20) + 0.012 * noise(2)
+    for name, colour in (('red', (186, 50, 28)), ('white', (229, 226, 214)), ('blue', (44, 104, 142))):
+        bridge_picture(np.array(colour, float) * (1 + shade + dirt)[..., None], f'steel_{name}_b', 'color', 512)
+    bridge_picture(normals(gaussian_filter(height, 1.2, mode='wrap')), 'steel_nm', 'normal', 512)
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -425,7 +487,7 @@ def icon():
 
 
 if __name__ == '__main__':
-    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN):
+    for folder in (TERRAIN, GRASS, TRACKS, ROADS, WATER, AUTUMN, BRIDGE):
         folder.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
@@ -435,3 +497,4 @@ if __name__ == '__main__':
     water()
     lava()
     autumn()
+    bridge()

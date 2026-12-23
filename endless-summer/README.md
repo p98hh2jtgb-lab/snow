@@ -4,9 +4,15 @@ BeamNG.drive mod that turns any map into a green summer jungle or a golden autum
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island, the autumn trees from East Coast USA. They are used by path, not copied into the mod.
 
-**Status: 1.3, autumn not tried in the game yet** (only against the fake engine in `tests/`). 1.2 was tried in the game, with the lava and the burning cars. 0.9 ran at 91 FPS on a Utah-like map with everything on, on an 8 GB card.
+**Status: 1.4, the bridge not tried in the game yet** (only against the fake engine in `tests/`). 1.3 was tried in the game: autumn with everything on ran at 79 to 89 FPS on a Utah-like map, on an 8 GB card.
 
-New in 1.3:
+New in 1.4:
+
+- **One bridge gets a new look**, the one under your car: **Red**, **White** or **Blue**. It gets fresh asphalt with lines, stone over its walls, a handrail and lamps that shine at night. From 90 m on it also gets towers, cables and a truss, like a suspension bridge.
+- The bridge itself is not moved or changed, the new parts lie round it. **As is** takes them away. No other bridge changes.
+- The mod remembers the bridge of each map. To choose another one, stand on that one and press a colour.
+
+Since 1.3:
 
 - **Summer** and **Autumn** are two buttons at the top of the panel. Summer looks as before.
 - **Autumn** has golden ground with fallen leaves, golden grass, bracken and small yellow and red shrubs, and a forest of ten kinds of trees and bushes, about two thirds of them yellow. The map's own bushes turn golden, conifers stay green.
@@ -60,7 +66,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.3**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 1.4**.
 
 A key can be bound under Options > Controls > Gameplay.
 
@@ -78,6 +84,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 - The dirt edge that belongs to a paved road stays as it is.
 - The colour of water changes for the whole map, also for ponds that are meant to be dirty. With lava every one of them blows cars up.
 - Lava glows in the picture but gives no light to the banks at night. Cars float and sink in it as in water.
+- The new surface of the bridge lies 3 to 4 cm above the old one, so there is a small edge at both ends. The towers are solid. The pillars of the old bridge keep their look.
 - Trunks stop a car, bushes do not.
 - With **Autumn trees replace old** off, the map's own trees turn golden near the camera and stay green far away.
 
@@ -86,6 +93,8 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 If a dirt road did not change, look at the line **Dirt roads** in the panel: the names after **Left alone** are the ground materials the mod did not touch.
 
 The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. They were measured once, right after the part came on, usually with the car standing. They do not change while you drive. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
+
+If the panel says that there is no bridge under the car, drive to the middle of the bridge and press the colour again.
 
 If autumn trees are green, the panel says how many kinds could not be coloured. The log says why.
 
@@ -97,4 +106,4 @@ python3 tests/test_mod.py        # tests (lupa, pillow)
 python3 tools/build.py           # make EndlessSummer.zip
 ```
 
-The way to colour the far trees was learned from [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth), the first idea of the leaf colours from [rally-academy](https://github.com/p25marti/rally-academy), both MIT. No code was copied.
+How to point the lamps of the bridge and how to colour the far trees was learned from [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth), the first idea of the leaf colours from [rally-academy](https://github.com/p25marti/rally-academy), both MIT. No code was copied.

@@ -103,8 +103,108 @@ function vec3(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end
 function MatrixF() return { setFromEuler = function() end, setPosition = function(m, p) m.p = p end } end
 function castRayStatic(from, dir, dist) -- one building at x 0..20, y 0..20
   if dir.z > 0 then return tunnel and 6 or dist end
+  if span then -- a bridge stands on this map
+    local top, ground = spanTop(from.x, from.y), O.getHeight(nil, from)
+    return math.min(dist, top and top <= from.z and from.z - top or dist, ground <= from.z and from.z - ground or dist)
+  end
   local roof = from.x >= 0 and from.x < 20 and from.y >= 0 and from.y < 20 and 8 or 0
   return dist - roof
+end
+-- A bridge: long, half = half the width of the deck, wall = height, thick, foot = a slope before the wall, kerb = width and
+-- rise of a walkway, bend = radius, gap / step = where the deck has a gap of 20 cm or a step of 6 cm, post = height of posts on the wall,
+-- z = height of the deck, open = metres without walls at both ends. It starts at x, y and runs along `way`.
+function spanAt(x, y)
+  local dx, dy = x - span.x, y - span.y
+  local s, q = dx * math.cos(span.way) + dy * math.sin(span.way), -dx * math.sin(span.way) + dy * math.cos(span.way)
+  if span.bend then -- to the left
+    local r = span.bend
+    s, q = r * math.atan2(s, r - q), r - math.sqrt(s * s + (r - q) ^ 2)
+  end
+  return s, q
+end
+function spanPoint(s, q)
+  if span.bend then local r = span.bend s, q = (r - q) * math.sin(s / r), r - (r - q) * math.cos(s / r) end
+  return span.x + s * math.cos(span.way) - q * math.sin(span.way), span.y + s * math.sin(span.way) + q * math.cos(span.way)
+end
+function spanTop(x, y, bare)
+  local s, q = spanAt(x, y)
+  local side = math.abs(q)
+  if s < 0 or s > span.long or side > span.half + span.thick then return nil end
+  if span.gap and s > span.gap and s < span.gap + 0.2 then return nil end
+  local z = span.z(s) - 0.015 * side + (span.step and s > span.step and 0.06 or 0)
+  if span.kerb and side > span.half - span.kerb[1] then z = z + span.kerb[2] end
+  if bare then return z end
+  if s >= span.open and s <= span.long - span.open then
+    if side > span.half then return z + span.wall + (span.post and s % 6 < 0.15 and span.post or 0) end
+    if span.foot and side > span.half - span.foot then return z + (side - span.half + span.foot) / span.foot * 0.35 end
+  end
+  return z
+end
+function castRay(a, b, terrain, picture) assert(picture and not terrain) local z = spanTop(a.x, a.y) return z and { pt = vec3(a.x, a.y, z + (span.picture or 0)) } end
+function newSpan(f)
+  span = { x = -400, y = -100, way = 0.3, long = 320, half = 5, wall = 0.9, thick = 0.3, open = 0, z = function(s) return 10.4 + 25 * math.sin(s / 320 * 2) end }
+  for k, v in pairs(f or {}) do span[k] = v end
+end
+function carOnSpan(s, q)
+  newCar(spanPoint(s, q))
+  car.z = spanTop(car.x, car.y) + 0.4
+end
+function O:setPosition(p) self.at = p end
+function O:setTransform(m) self.at = m.p end
+function O:createMesh(levels)
+  assert(self.class == 'ProceduralMesh' and self.name and #levels == 1)
+  local corners = 0
+  for _, part in ipairs(levels[1]) do
+    assert(byName[part.material].class == 'Material' and #part.faces % 3 == 0)
+    corners = corners + #part.faces
+    for _, f in ipairs(part.faces) do assert(part.verts[f.v + 1] and part.uvs[f.u + 1] and part.normals[f.n + 1]) end
+  end
+  assert(corners > 0 and corners <= 3 * 8192, 'too large, the game hangs')
+  self.parts = levels[1]
+end
+function ours(class) local n = 0 for _, o in pairs(objects) do if o.class == class and (o.name or ''):find('^endlessSummer_bridge') then n = n + 1 end end return n end
+-- Our highest face over a point that is one of these materials and shows from above
+function overlay(x, y, ...)
+  local best
+  for _, o in pairs(objects) do
+    for _, part in ipairs(o.parts or {}) do
+      local wanted = false
+      for _, m in ipairs({ ... }) do wanted = wanted or part.material == 'endlessSummer_bridge_' .. m end
+      for i = 1, wanted and #part.faces or 0, 3 do
+        local f = part.faces
+        if part.normals[f[i].n + 1].z > 0.5 then
+          local a, b, c = part.verts[f[i].v + 1], part.verts[f[i + 1].v + 1], part.verts[f[i + 2].v + 1]
+          local px, py = x - o.at.x, y - o.at.y
+          local d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+          if math.abs(d) > 1e-9 then
+            local u, v = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / d, ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / d
+            if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 then
+              local z = u * a.z + v * b.z + (1 - u - v) * c.z + o.at.z
+              if not best or z > best then best = z end
+            end
+          end
+        end
+      end
+    end
+  end
+  return best
+end
+-- Faces whose corners do not run clockwise, seen from where their normal points. They would be holes.
+function turned()
+  local n = 0
+  for _, o in pairs(objects) do
+    for _, part in ipairs(o.parts or {}) do
+      for i = 1, #part.faces, 3 do
+        local f = part.faces
+        local a, b, c, m = part.verts[f[i].v + 1], part.verts[f[i + 1].v + 1], part.verts[f[i + 2].v + 1], part.normals[f[i].n + 1]
+        local ux, uy, uz, vx, vy, vz = b.x - a.x, b.y - a.y, b.z - a.z, c.x - a.x, c.y - a.y, c.z - a.z
+        local nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        local l = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if l > 1e-4 and nx * m.x + ny * m.y + nz * m.z > 0 then n = n + 1 end
+      end
+    end
+  end
+  return n
 end
 -- The tyres feel the ground of the last reload, and the player's car has four wheels of 0.35 m radius
 be = { reloadCollision = function()
@@ -470,7 +570,7 @@ class ModTest(unittest.TestCase):
         self.lua = LuaRuntime()
         self.lua.execute(ENGINE)
         g = self.lua.globals()
-        g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith('/art/endlessSummer/autumn') else None
+        g.realFile = lambda path: self.table(json.loads((MOD / path[1:]).read_text())) if path.startswith(('/art/endlessSummer/autumn', '/art/endlessSummer/bridge')) else None
         g.hasJungle, g.jungleItems = jungle, JUNGLE_ITEMS
         g.jsonDecode = lambda text: self.lua.table_from(json.loads(text), recursive=True)
         g.package.path = str(MOD / 'lua/?.lua')
@@ -1377,6 +1477,199 @@ class ModTest(unittest.TestCase):
         self.assertEqual(g.sky.time, 0.5)
         self.set('leaves', False)
         self.assertIsNone(g.byName['endlessSummer_falling_endlessSummer_leaf_gold'])
+
+    def bridge(self, at=100, **shape):
+        self.start()
+        self.lua.globals().shape = self.table(shape)
+        self.lua.execute(f'newSpan(shape) carOnSpan({at}, 1)')
+
+    def look(self):
+        """Is the new road above the old one everywhere, and is it as wide?"""
+        g = self.lua.globals()
+        self.assertEqual(g.errors(), '')
+        self.assertEqual(g.turned(), 0)
+        self.assertGreater(g.ours('ProceduralMesh'), 0)
+        info = self.state().bridgeInfo
+        s = g.span
+        self.assertAlmostEqual(info.length, s.long, delta=5) # a low end without walls could be any road
+        inner = s.half - (s.foot or 0) - 0.2
+        for i in range(60):
+            a = 4.5 + (s.long - 5) * i / 60
+            if s.gap and abs(a - s.gap - 0.1) < 0.3:
+                continue
+            for part in (-1, -0.6, -0.1, 0.4, 0.9):
+                x, y = g.spanPoint(a, part * inner)
+                old, new = g.spanTop(x, y), g.overlay(x, y, 'road', 'stone')
+                if not new and s.wall == 0 and a < 8 and abs(part) == 1:
+                    continue # beside the first wall
+                self.assertIsNotNone(new, f'no road at {a:.0f} m, {part * inner:.1f} m from the middle')
+                self.assertTrue(0 < new - old < 0.2, f'{new - old:.3f} above the old deck at {a:.0f} m, {part * inner:.1f} m')
+            if s.wall > 0.3 and s.open < a < s.long - s.open:
+                for way in (-1, 1): # the old wall is inside the new one
+                    x, y = g.spanPoint(a, way * (s.half + s.thick * 0.5))
+                    self.assertGreater(g.overlay(x, y, 'stone'), g.spanTop(x, y, True) + s.wall)
+        return info
+
+    def state(self):
+        return self.lua.globals().lastState
+
+    def test_a_bridge_gets_a_new_look_and_goes_back(self):
+        self.bridge()
+        g = self.lua.globals()
+        before = g.snapshot()
+        self.set('bridge', 1)
+        self.assertEqual(g.ours('ProceduralMesh'), 0)     # the mod is off
+        self.set('enabled', True)
+        self.settle()
+        info = self.look()
+        self.assertEqual(info.towers, 2)
+        self.assertGreater(info.lamps, 10)
+        self.assertIn(('Bridge', False), self.steps())
+        old = self.lua.eval('function() local out = {} for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do out[p.material] = true end end return out end')
+        self.assertIn('endlessSummer_bridge_red', list(old().keys()))
+        self.set('bridge', 2)
+        self.settle()
+        self.look()
+        self.assertIn('endlessSummer_bridge_white', list(old().keys()))
+        self.assertNotIn('endlessSummer_bridge_red', list(old().keys()))
+        collision = g.calls.collision
+        self.set('bridge', 0)
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh'), 0)
+        self.assertEqual(g.calls.collision, collision + 1) # else the towers would stand there unseen
+        self.set('bridge', 3)
+        self.settle()
+        self.look()
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh') + g.ours('SpotLight'), 0)
+        self.assertEqual(g.snapshot(), before)
+
+    def test_all_kinds_of_bridges(self):
+        hump = 'function(s) return 10.4 + 14 * math.sin(s / 320 * math.pi) end'
+        for name, shape in {
+            'a bend': dict(bend=260), 'walkways': dict(kerb='{ 1.4, 0.16 }', half=6.5), 'sloping walls': dict(foot=0.3, wall=0.8),
+            'a gap and a step': dict(gap=150, step=60), 'no walls': dict(wall=0, thick=0), 'walls that start late': dict(open=12),
+            'posts': dict(post=0.5), 'a narrow one': dict(half=2.2), 'a wide one': dict(half=11), 'down on both ends': dict(z=hump),
+            'a lower picture': dict(picture=0.05), 'a short one': dict(long=40, z='function(s) return 14 + s * 0.1 end'),
+            'a ramp': dict(z='function(s) return 10.4 + s * 0.12 end', long=200),
+        }.items():
+            for at in (15, 0.6 * shape.get('long', 320)):
+                with self.subTest(name, at=at):
+                    self.start()
+                    text = ', '.join(f'{k} = {v}' for k, v in shape.items())
+                    self.lua.execute(f'newSpan({{ {text} }}) carOnSpan({at}, 1)')
+                    for part in ('jungle', 'grass'):
+                        self.set(part, 0)
+                    self.set('bridge', 1)
+                    self.set('enabled', True)
+                    self.settle()
+                    info = self.look()
+                    self.assertEqual(info.towers, 0 if name == 'a short one' else 1 if name == 'a ramp' else 2)
+
+    def test_no_bridge_under_the_car(self):
+        self.start()
+        self.lua.execute('newSpan() newCar(-100, 300)')
+        g = self.lua.globals()
+        self.set('enabled', True)
+        self.settle()
+        self.set('bridge', 1)
+        self.settle()
+        self.assertIn('no bridge', self.state().bridgeProblem)
+        self.assertEqual((self.state().bridge, g.ours('ProceduralMesh')), (0, 0))
+        self.lua.execute('car = nil')
+        self.set('bridge', 1)
+        self.assertEqual(self.state().bridge, 0)
+        self.lua.execute('carOnSpan(200, -2)')
+        self.set('bridge', 1)
+        self.settle()
+        self.assertIsNone(self.state().bridgeProblem)
+        self.look()
+        # from anywhere else the colour changes, the bridge stays the same
+        self.lua.execute('newCar(-100, 300)')
+        self.set('bridge', 3)
+        self.settle()
+        self.look()
+        # until the player stands on another one
+        self.lua.execute('newSpan({ x = -350, y = 200, way = -0.4, long = 200 }) carOnSpan(50, 0)')
+        self.set('bridge', 1)
+        self.settle()
+        self.look()
+
+    def test_the_bridge_is_remembered(self):
+        self.bridge()
+        self.set('enabled', True)
+        self.set('bridge', 1)
+        self.settle()
+        self.look()
+        g = self.lua.globals()
+        g.M.onClientEndMission()
+        self.assertEqual(g.ours('ProceduralMesh'), 0)
+        self.lua.execute('newCar(-100, 300) M.onExtensionLoaded() M.onClientStartMission()')
+        self.settle()
+        self.look()
+        self.lua.execute("mission = '/levels/other/main.level.json'")
+        g.M.onClientEndMission()
+        g.M.onClientStartMission()
+        self.settle()
+        self.assertEqual(g.ours('ProceduralMesh'), 0)     # the spot belongs to one map
+        self.assertEqual(g.errors(), '')
+
+    def test_clicks_while_the_bridge_is_built(self):
+        self.bridge()
+        g = self.lua.globals()
+        self.set('enabled', True)
+        self.settle()
+        for color in (1, 2, 0, 3, 1, 2):
+            self.set('bridge', color)
+            g.frames(15)
+            self.lua.execute('carOnSpan(180, 1)')
+        self.settle()
+        self.look()
+
+    def test_towers_keep_off_the_roads(self):
+        self.bridge()
+        g = self.lua.globals()
+        self.lua.execute('''
+          local ax, ay = spanPoint(80, -60) local bx, by = spanPoint(80, 60)
+          local road = createObject('DecalRoad', 'under_the_bridge', { drivability = '1' })
+          road.edges, road.half, road.box = { vec3(ax, ay, 0), vec3(bx, by, 0) }, 4, { minExtents = vec3(0, 0, 0), maxExtents = vec3(1, 1, 0) }
+          -- metres along the bridge of everything that stands on the ground
+          function feet() local out = {} for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do for _, v in ipairs(p.verts) do
+            if v.z + o.at.z < 12 then local s, q = spanAt(v.x + o.at.x, v.y + o.at.y) if math.abs(q) > 5 and s > 10 then out[#out + 1] = s end end end end end return out end''')
+        self.set('bridge', 1)
+        self.set('enabled', True)
+        self.settle()
+        self.look()
+        feet = list(g.feet().values())
+        self.assertGreater(len(feet), 20)
+        self.assertGreater(min(abs(s - 80) for s in feet), 4)
+
+    def test_lamps_shine_at_night(self):
+        self.bridge()
+        g = self.lua.globals()
+        self.lua.execute('core_camera.getPosition = function() return car:getPosition() end')
+        self.set('bridge', 1)
+        self.set('enabled', True)
+        self.settle()
+        glass = g.byName.endlessSummer_bridge_glass
+        self.assertEqual((g.ours('SpotLight'), glass.f.emissiveFactor or '0 0 0'), (0, '0 0 0'))
+        self.lua.execute('sky.time = 0.5 frames(200)')
+        self.assertTrue(4 < g.ours('SpotLight') <= 14)
+        self.assertNotEqual(glass.f.emissiveFactor, '0 0 0')
+        shining = self.lua.eval('''function() local out = {} for _, o in pairs(objects) do if o.class == 'SpotLight' and o.f.isEnabled == 'true' then
+          local s, q = spanAt(o.at.x, o.at.y) out[#out + 1] = s assert(math.abs(q) < 8 and o.at.z > spanTop(o.at.x, o.at.y, true) or s < 2 or s > 318) end end return out end''')
+        near = list(shining().values())
+        self.assertTrue(near and max(abs(s - 100) for s in near) < 170)
+        self.lua.execute('carOnSpan(300, 0) frames(40)')  # they come along
+        self.assertLess(max(abs(s - 300) for s in shining().values()), 170)
+        self.assertGreater(min(shining().values()), 130)
+        reloads = g.calls.materialReload
+        self.lua.execute('frames(100)')
+        self.assertEqual(g.calls.materialReload, reloads)
+        self.lua.execute('sky.time = 0.1 frames(20)')
+        self.assertEqual((g.ours('SpotLight'), glass.f.emissiveFactor), (0, '0 0 0'))
+        self.assertEqual(g.errors(), '')
 
     def test_level_end_and_next_level(self):
         g = self.start()

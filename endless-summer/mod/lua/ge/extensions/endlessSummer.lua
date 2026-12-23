@@ -10,6 +10,7 @@
 --   sky      fewer clouds, less fog
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
+--   bridge   one bridge, chosen by the player, gets a new road, towers, cables and lamps (endlessSummer/bridge.lua)
 --   leaves   only in autumn: leaves fall round the camera (endlessSummer/leaves.lua)
 -- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
 -- (endlessSummer/autumn.lua) and the sun low.
@@ -19,6 +20,7 @@
 
 local util = require('ge/extensions/endlessSummer/util')
 local autumn = require('ge/extensions/endlessSummer/autumn')
+local bridge = require('ge/extensions/endlessSummer/bridge')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local leaves = require('ge/extensions/endlessSummer/leaves')
 local tracks = require('ge/extensions/endlessSummer/tracks')
@@ -33,7 +35,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.3'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.4'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -57,6 +59,7 @@ local DEFAULTS = {
   plants = true,
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
+  bridge = 0,       -- the bridge the player chose: 0 as it is, 1 red, 2 white, 3 blue
   tracks = true,    -- tyre tracks on the green ground
   leaves = true,    -- falling leaves, only in autumn
   guard = true,     -- switch off a part that ruins the frame rate
@@ -840,12 +843,40 @@ function falling.revert() leaves.stop() end
 
 -- control -------------------------------------------------------------------------------------
 
+-- the bridge ------------------------------------------------------------------------------------
+
+local span = {}
+
+-- The spot on this map where the player stood when he chose the bridge, { x, y, z }, or nil
+local function bridgeSpot()
+  local at = settings.bridges[getMissionFilename()]
+  return type(at) == 'table' and tonumber(at[1]) and tonumber(at[2]) and tonumber(at[3]) and at or nil
+end
+
+-- The bridge under the player's car becomes the one that gets the look. Is there one, here or from before?
+local function chooseBridge()
+  local car = be:getPlayerVehicle(0)
+  local p = car and car:getPosition()
+  if p and not (bridgeSpot() and bridge.isOn(p.x, p.y, p.z)) and bridge.isBridge(p.x, p.y, p.z) then
+    settings.bridges[getMissionFilename()] = { p.x, p.y, p.z }
+  end
+  return bridgeSpot() ~= nil
+end
+
+function span.key()
+  local at = bridgeSpot()
+  return settings.bridge > 0 and at and string.format('%d %.2f %.2f %.2f', settings.bridge, at[1], at[2], at[3])
+end
+function span.apply() bridge.start(bridgeSpot(), settings.bridge) end
+function span.revert(leaving) bridge.stop(leaving) end
+
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 -- autumn: its label in autumn
 local PARTS = {
   { name = 'terrain', part = terrain, label = 'Green ground', autumn = 'Golden ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'water', part = waters, label = 'Water', settings = { water = true } },
+  { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true } }, -- before the trees, so none grows into a tower
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
   { name = 'jungle', part = palms, label = 'Palms', autumn = 'Autumn trees', settings = { swapTrees = true, jungle = true } },
@@ -867,7 +898,8 @@ end
 local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
   local state = { version = VERSION, counts = counts, error = lastError, grounds = grounds, level = levelLoaded(), steps = steps,
-    needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green }
+    needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
+    bridgeInfo = bridge.info, bridgeProblem = bridge.problem }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -1008,7 +1040,7 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2 }
+local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 3 }
 local function clampLevel(key, value) return math.max(key == 'season' and 1 or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
@@ -1021,6 +1053,7 @@ local function loadSettings()
     settings[key] = value
   end
   for key in pairs(HIGHEST) do settings[key] = clampLevel(key, settings[key]) end
+  settings.bridges = type(file.bridges) == 'table' and file.bridges or {} -- level -> spot on its bridge
 end
 
 function M.set(key, value)
@@ -1029,6 +1062,10 @@ function M.set(key, value)
     return
   end
   if HIGHEST[key] then value = clampLevel(key, value) end
+  if key == 'bridge' and value > 0 and levelLoaded() and not chooseBridge() then
+    bridge.problem = bridge.NONE
+    return sendState()
+  end
   settings[key] = value
   for _, p in ipairs(PARTS) do
     if p.settings[key] or key == 'enabled' or key == 'guard' or key == 'season' then blocked[p.name] = nil end
@@ -1065,6 +1102,9 @@ function M.report()
   log('I', TAG, 'ground plants: ' .. (isAutumn() and AUTUMN_MATERIAL or leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
   for _, class in ipairs({ 'River', 'WaterBlock', 'WaterPlane' }) do log('I', TAG, class .. ': ' .. #objectsOf(class)) end
   log('I', TAG, 'water with a summer colour: ' .. water.count)
+  local at, info = bridgeSpot(), bridge.info
+  log('I', TAG, 'bridge: ' .. (at and string.format('chosen at %.1f %.1f %.1f, ', at[1], at[2], at[3]) or 'none chosen, ')
+    .. (info and string.format('%d m, %d towers, %d lamps', info.length, info.towers, info.lamps) or bridge.problem or 'as it is'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
@@ -1107,9 +1147,15 @@ function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
-  local working, loading = #plantQueue > 0 or jungle.busy, jungle.loading
+  local working, loading = #plantQueue > 0 or bridge.busy or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
+  elseif bridge.busy then
+    local err = bridge.update()
+    if err then
+      lastError = 'bridge: ' .. err
+      log('E', TAG, lastError)
+    end
   elseif jungle.busy then
     local err = jungle.update()
     if err then
@@ -1121,6 +1167,7 @@ function M.onUpdate(dtReal)
     switchOff(PARTS[#PARTS])
     sendState()
   end
+  if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
   if change then step(took, working, loading) end
   if startTimer then
     startTimer = startTimer - dtReal
@@ -1144,6 +1191,7 @@ function M.onClientEndMission()
   terrainQueue, plantQueue, newGrip = {}, {}, false
   survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
+  bridge.onLevelEnd()
 end
 function M.onExtensionUnloaded()
   revertAll(false)
