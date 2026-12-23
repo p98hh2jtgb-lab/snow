@@ -4,9 +4,12 @@
 --   terrain  natural terrain materials get green textures (roads and beaches stay)
 --   grass    GroundCover objects grow low leafy plants and flowers on those materials
 --   plants   dry bushes, grass and leaves are tinted green
+--   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
 -- Everything is runtime only. Switching off puts the original values back.
+-- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
+-- switched off again. The panel lists the numbers.
 
 local util = require('ge/extensions/endlessSummer/util')
 local jungle = require('ge/extensions/endlessSummer/jungle')
@@ -19,12 +22,15 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local SETTINGS_VERSION = 3    -- settings saved by an older version are not used, they were too heavy
+local VERSION = '0.4'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
-local SETTLE_FRAMES = 10      -- frames without work after the terrain was rebuilt
-local SLOW_FRAME = 0.3        -- seconds, longer frames are reported
-local START_DELAY = 1.5       -- seconds after a level start before the map is changed
+local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the frame rate is measured
+local MEASURE_TIME = 1        -- seconds of measuring
+local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
+local BAD_SHARE = 0.6         -- ... and below this share of the frame rate it had before
+local START_DELAY = 3       -- seconds after a level start before the map is changed
 
 local DEFAULTS = {
   enabled = false,
@@ -37,6 +43,7 @@ local DEFAULTS = {
   flowers = true,
   plants = true,
   sky = true,
+  guard = true,     -- switch off a part that ruins the frame rate
 }
 
 -- Jungle Rock Island uses 600000 elements at radius 80 for its forest floor
@@ -70,9 +77,11 @@ local saved = {}      -- terrain: list of { id, field, value }
 local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
 local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
 local survey = nil    -- by terrain material name: { roadside = lies mostly under roads, area = square metres }, once per level
-local settle = 0      -- frames left before other work may start
-local phase = ''      -- what the last frame's work was
-local slowest = nil   -- { seconds, phase } of the slowest frame since the last change
+local change = nil    -- the change in progress: { todo = parts to switch on, part = the last one, fps = before it, ... }
+local steps = {}      -- frame rates measured: { label, fps, wait = ms waiting for the graphics card, off }
+local blocked = {}    -- part name -> key it was too slow with
+local normalFps = nil -- the frame rate on this map without the mod
+local needsReload = false -- the frame rate stayed low although the part is off
 local lastFrame = nil
 local leafy = nil     -- the ground plants read from Jungle Rock Island
 local plants = {}     -- material id -> { field, value }
@@ -282,7 +291,7 @@ end
 local function updateTerrain()
   if not next(terrainQueue) then return end
   local queue = terrainQueue
-  terrainQueue, settle, phase = {}, SETTLE_FRAMES, 'ground'
+  terrainQueue = {}
   for _, job in pairs(queue) do
     local block = scenetree.findObjectById(job[1])
     if block then block:updateMaterial(job[2], job[3]) end
@@ -317,14 +326,14 @@ function terrain.apply()
   readAgain(painted)
 end
 
-function terrain.revert(leaving)
+function terrain.revert()
   for i = #saved, 1, -1 do
     local s = saved[i]
     local mat = scenetree.findObjectById(s.id)
     if mat then mat:setField(s.field, 0, s.value) end
   end
   terrainQueue = {}
-  if not leaving then readAgain(painted) end
+  readAgain(painted) -- shows after the next updateTerrain()
   saved, painted = {}, {}
   counts.terrain = 0
 end
@@ -530,9 +539,8 @@ function greenery.revert(leaving)
     if leaving then
       local mat = scenetree.findObjectById(id)
       if mat then mat:setField(p.field, 0, p.value) end
-    else
-      plantQueue[#plantQueue + 1] = { id = id, field = p.field, value = p.value }
     end
+    plantQueue[#plantQueue + 1] = { id = id, field = p.field, value = p.value }
   end
   plants = {}
   counts.plants = 0
@@ -579,6 +587,12 @@ end
 
 -- jungle --------------------------------------------------------------------------------------
 
+local trees = {}
+
+function trees.key() return settings.jungle > 0 and settings.swapTrees and 'out' end
+function trees.apply() jungle.takeOld() end
+function trees.revert() jungle.putBack() end
+
 local palms = {}
 
 function palms.key()
@@ -595,19 +609,21 @@ function palms.apply()
       if slot[1] == id and layer.kind then kinds[slot[2]] = layer.kind == 'moss' and 0.4 or 1 end
     end
   end
-  jungle.start({ level = settings.jungle, swapTrees = settings.swapTrees, kinds = kinds })
+  jungle.grow({ level = settings.jungle, kinds = kinds })
 end
 
-function palms.revert(leaving) jungle.stop(leaving) end
+function palms.revert() jungle.clear() end
 
 -- control -------------------------------------------------------------------------------------
 
+-- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 local PARTS = {
-  { name = 'terrain', part = terrain },
-  { name = 'grass', part = grass },
-  { name = 'plants', part = greenery },
-  { name = 'jungle', part = palms },
-  { name = 'sky', part = sky },
+  { name = 'terrain', part = terrain, label = 'Green ground', settings = { terrain = true, rocks = true, beaches = true } },
+  { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
+  { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
+  { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
+  { name = 'jungle', part = palms, label = 'Palms', settings = { swapTrees = true, jungle = true } },
+  { name = 'plants', part = greenery, label = 'Green bushes', settings = { plants = true } },
 }
 
 local function attempt(what, fn, ...)
@@ -621,41 +637,141 @@ end
 
 local function sendState()
   counts.jungle, counts.oldTrees = jungle.planted, jungle.taken
-  local state = { counts = counts, slowest = slowest, busy = jungle.busy, error = lastError, level = levelLoaded() }
+  local state = { version = VERSION, counts = counts, error = lastError, level = levelLoaded(), steps = steps,
+    needsReload = needsReload, busy = change and (change.part and change.part.label or 'FPS') or nil }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
 
+local function switchOff(p)
+  if active[p.name] then attempt(p.name .. ' off', p.part.revert) end
+  active[p.name] = nil
+end
+
+local function restartMeter()
+  change.skip, change.time, change.frames = MEASURE_SKIP, 0, {}
+  change.slow, change.slowTime = 0, 0
+end
+
 -- Brings every part to what the settings ask for. Only parts whose settings changed are touched.
+-- What has to go goes at once, what has to come is left to nextPart().
 local function sync()
   if not levelLoaded() then return end
-  lastError, slowest, lastFrame, phase = nil, nil, clock(), 'switching'
+  lastError = nil
+  local todo, off = {}, false
   for _, p in ipairs(PARTS) do
     local want = settings.enabled and p.part.key() or nil
+    if want and blocked[p.name] == want then want = nil end
     if active[p.name] ~= want then
-      if active[p.name] then attempt(p.name .. ' off', p.part.revert) end
-      active[p.name] = nil
       if want then
-        -- marked active even when it fails half way, so switching off still cleans up
-        active[p.name] = want
-        attempt(p.name, p.part.apply)
+        todo[#todo + 1] = p
+      else
+        switchOff(p)
+        off = true
       end
     end
   end
   attempt('terrain', updateTerrain)
-  log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials, video memory %s',
-    settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants, videoMemory()))
+  if #todo == 0 and not off then
+    if change then change.todo = {} end -- what was still to come is not wanted any more
+    return
+  end
+  local last = change
+  change = { todo = todo, label = settings.enabled and 'Before' or 'Summer off' }
+  if last and last.part and active[last.part.name] then
+    change.part, change.fps = last.part, last.fps -- not measured yet
+  else
+    steps, needsReload = {}, false
+    if not settings.enabled then change.fps = normalFps end
+  end
+  restartMeter()
 end
 
--- `leaving`: the level or the extension goes away, so values go back at once and nothing is reloaded.
+local function note(label, fps, off)
+  local ok, wait = pcall(function() return VariableRegistry.get('$fps::waitForGPU', -1) end)
+  wait = ok and tonumber(wait) or -1
+  steps[#steps + 1] = { label = label, fps = math.floor(fps + 0.5), wait = wait >= 15 and math.floor(wait + 0.5) or nil, off = off or false }
+  log('I', TAG, string.format('%s: %.1f FPS, %.1f ms waiting for the graphics card, video memory %s%s',
+    label, fps, wait, videoMemory(), off and ', too slow, switched off' or ''))
+end
+
+local function nextPart()
+  local p = table.remove(change.todo, 1)
+  change.part = p
+  if p then
+    switchOff(p) -- its older look, when only a setting changed
+    -- marked active even when it fails half way, so switching off still cleans up
+    active[p.name] = p.part.key()
+    attempt(p.name, p.part.apply)
+    attempt('terrain', updateTerrain)
+    restartMeter()
+  else
+    log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials, %d palms and bushes, %d old trees out',
+      settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants, jungle.planted, jungle.taken))
+    change = nil
+  end
+  sendState()
+end
+
+-- Is this frame rate so bad that the last part has to go?
+local function ruined(fps)
+  return change.part and settings.guard and change.fps and fps < BAD_FPS and fps < BAD_SHARE * change.fps
+end
+
+local function giveUp(fps)
+  note(change.part.label, fps, true)
+  for _, p in ipairs(PARTS) do
+    -- without the palms the old trees have to come back
+    if p == change.part or (change.part.name == 'jungle' and p.name == 'trees') then
+      blocked[p.name] = active[p.name]
+      switchOff(p)
+    end
+  end
+  attempt('terrain', updateTerrain)
+  change.part, change.label = nil, 'Without it'
+  restartMeter()
+  sendState()
+end
+
+-- One frame of a change: `took` seconds long, `working` while a part still loads or plants
+local function step(took, working)
+  if working then
+    local slow = took > 0.1
+    change.slow, change.slowTime = slow and change.slow + 1 or 0, slow and change.slowTime + took or 0
+    -- a single long frame is loading, many in a row are not
+    if change.slow >= 5 and change.slowTime > 4 and ruined(change.slow / change.slowTime) then
+      giveUp(change.slow / change.slowTime)
+    end
+    return
+  end
+  if change.skip > 0 then
+    change.skip = change.skip - took
+    return
+  end
+  table.insert(change.frames, took)
+  change.time = change.time + took
+  if change.time < MEASURE_TIME then return end
+  table.sort(change.frames)
+  local fps = 1 / math.max(0.001, change.frames[math.ceil(#change.frames / 2)])
+  if ruined(fps) then return giveUp(fps) end
+  note(change.part and change.part.label or change.label, fps)
+  if not change.part and change.fps and fps < BAD_FPS and fps < BAD_SHARE * change.fps then needsReload = true end
+  if not next(active) and change.label == 'Before' then normalFps = fps end
+  change.fps = fps
+  nextPart()
+end
+
+-- `leaving`: the level or the extension goes away, so values go back at once. What the screen shows follows later.
 local function revertAll(leaving)
+  change = nil
   for i = #PARTS, 1, -1 do
     local p = PARTS[i]
     if active[p.name] then attempt(p.name .. ' off', p.part.revert, leaving) end
     active[p.name] = nil
   end
-  if leaving then jungle.stop(true) end -- it may still be putting the old trees back
+  if leaving then jungle.leave() end -- it may still be putting the old trees back
   startTimer = nil
+  sendState()
 end
 
 local function clampLevel(value) return math.max(0, math.min(#COVER_LEVELS, math.floor(value))) end
@@ -679,6 +795,9 @@ function M.set(key, value)
   end
   if type(value) == 'number' then value = clampLevel(value) end
   settings[key] = value
+  for _, p in ipairs(PARTS) do
+    if p.settings[key] or key == 'enabled' or key == 'guard' then blocked[p.name] = nil end
+  end
   jsonWriteFile(SETTINGS_FILE, settings, true)
   startTimer = nil
   sync()
@@ -700,6 +819,7 @@ end
 
 -- For bug reports: writes what the mod sees on this map to the console and beamng.log
 function M.report()
+  log('I', TAG, 'version ' .. VERSION)
   for _, layer in ipairs(terrainLayers()) do
     local set = layer.set ~= '' and scenetree.findObject(layer.set)
     log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s%s, set "%s" base %s macro %s detail %s, now %s', layer.name,
@@ -708,7 +828,9 @@ function M.report()
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
   log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken)
-  log('I', TAG, 'slowest frame: ' .. (slowest and string.format('%.2f s, %s', slowest.seconds, slowest.phase) or 'none over ' .. SLOW_FRAME .. ' s'))
+  for _, st in ipairs(steps) do
+    log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))
+  end
   log('I', TAG, 'video memory: ' .. videoMemory())
   log('I', TAG, 'last error: ' .. tostring(lastError))
 end
@@ -721,38 +843,21 @@ local function scheduleStart()
   if settings.enabled and not next(active) then startTimer = START_DELAY end
 end
 
--- Notes how long the frame took that followed our own work
-local function watchFrame()
+function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
-  if phase ~= '' and took > SLOW_FRAME then
-    log('W', TAG, string.format('slow frame: %.2f s, %s', took, phase))
-    if not slowest or took > slowest.seconds then slowest = { seconds = took, phase = phase } end
-  end
-  phase = ''
-end
-
--- One kind of work per frame: the ground settles first, then the tinted plants, then the jungle
-function M.onUpdate(dtReal)
-  watchFrame()
-  if settle > 0 then
-    settle, phase = settle - 1, 'ground'
-  elseif #plantQueue > 0 then
-    phase = 'plants'
+  local working = #plantQueue > 0 or jungle.busy
+  if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
   elseif jungle.busy then
-    phase = 'jungle'
-    local done, err = jungle.update()
-    if done then
-      if err then
-        lastError = 'jungle: ' .. err
-        log('E', TAG, lastError)
-      end
-      log('I', TAG, string.format('jungle: %d plants, %d old trees taken out, video memory %s', jungle.planted, jungle.taken, videoMemory()))
-      sendState()
+    local err = jungle.update()
+    if err then
+      lastError = 'jungle: ' .. err
+      log('E', TAG, lastError)
     end
   end
+  if change then step(took, working) end
   if startTimer then
     startTimer = startTimer - dtReal
     if startTimer <= 0 then
@@ -771,7 +876,8 @@ end
 M.onClientStartMission = scheduleStart
 function M.onClientEndMission()
   revertAll(true)
-  survey, leafy = nil, nil -- the level's materials go with it
+  terrainQueue, plantQueue = {}, {}
+  survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
 end
 function M.onExtensionUnloaded()
@@ -784,6 +890,8 @@ end
 -- Lua reload (Ctrl+L): the originals would be lost with this module, so they go back first
 function M.onSerialize()
   revertAll(true)
+  flushPlants(math.huge)
+  updateTerrain()
   return {}
 end
 

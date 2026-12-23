@@ -1,7 +1,8 @@
 -- Endless Summer, the jungle: palms and tropical bushes over the whole map.
 --
--- The plants are the game's own, from Jungle Rock Island, used by path. They go into Forest objects of
--- our own, one per map tile, so the map's forest file is never touched. The map's own trees and bushes
+-- The plants are the game's own, from Jungle Rock Island, used by path. They go into one Forest
+-- object of our own, so the map's forest file is never touched. (Up to 0.3 there was one Forest per map tile,
+-- 64 and more. The game ran at 1 FPS with the jungle and at 14 after it was gone, probably because of them.) The map's own trees and bushes
 -- are taken out of its forest while the jungle is on and put back afterwards.
 --
 -- All of it runs in a coroutine that uses a few milliseconds per frame, nearest tiles first.
@@ -14,11 +15,11 @@ local M = { planted = 0, taken = 0, busy = false }
 
 local TAG = 'endlessSummer'
 local SHAPES = '/levels/jungle_rock_island/art/shapes/trees/'
-local FOREST_PREFIX = 'endlessSummer_jungle_'
+local FOREST = 'endlessSummer_jungle'
 local ITEM_PREFIX = 'endlessSummer_item_'
 local FRAME_BUDGET = 0.005   -- seconds of work per frame
-local BATCH = 400            -- plants put into or taken out of a forest per frame
-local TILE = 256             -- metres, one Forest each: changing a small Forest is cheap
+local BATCH = 1500           -- plants put into or taken out of a forest per frame
+local TILE = 256             -- metres, the map is planted tile by tile
 local MASK = 4               -- metres, cell size of the "no plants here" map
 local SPACING = 5            -- metres, at most one plant per cell of this size
 local ROAD_MARGIN = 3        -- metres kept free beside a road
@@ -52,10 +53,10 @@ local PLANTS = {
   },
 }
 
-local job = nil              -- the running coroutine
+local tasks = {}             -- the work to do, in order: { kind, co = coroutine }
 local frameStart = 0
 local swapped = {}           -- the map's own plants we took out: { forest = id, item }
-local made = {}              -- the items in each of our Forests, made[n] = list
+local made = {}              -- the items in our Forest
 local hurry = false          -- no pauses: the level or the Lua state goes away
 local materialsLoaded = false
 
@@ -192,12 +193,11 @@ local function waterLevels()
   end
 end
 
--- Takes the map's own trees and bushes out of its forests. Returns what stood where, by tile.
-local function takeOldPlants(limit)
-  local tiles, taken = {}, {}
+-- Takes the map's own trees and bushes out of its forests.
+local function takeOldPlants()
   local groups = {}
   for _, forest in ipairs(objectsOf('Forest')) do
-    if not (forest:getName() or ''):find(FOREST_PREFIX, 1, true) then
+    if forest:getName() ~= FOREST then
       local id, data, found = forest:getId(), forest:getData(), {}
       local items = data:getItems()
       for _, item in ipairs(items) do
@@ -215,19 +215,23 @@ local function takeOldPlants(limit)
         M.taken = M.taken + 1
         changed()
       end
-      -- if trees are still there, no palm is planted into them
       local left = #data:getItems() - (#items - #found)
       if left > 0 then
         log('W', TAG, left .. ' of ' .. #found .. ' old trees could not be taken out')
         M.taken = M.taken - left
-      else
-        for _, f in ipairs(found) do taken[#taken + 1] = f end
+        if left == #found then -- none went, so none must be put back or replaced
+          for _ = 1, left do swapped[#swapped] = nil end
+        end
       end
     end
   end
   redraw()
-  local keep = math.min(1, limit / math.max(1, #taken))
-  for _, f in ipairs(taken) do
+end
+
+-- Where old plants stood, by tile, at most `limit` of them
+local function oldSpots(limit)
+  local tiles, keep = {}, math.min(1, limit / math.max(1, #swapped))
+  for _, f in ipairs(swapped) do
     if random() < keep then
       local k = key(f.x, f.y, TILE)
       tiles[k] = tiles[k] or {}
@@ -237,24 +241,24 @@ local function takeOldPlants(limit)
   return tiles
 end
 
-local function ourForest(n)
-  local forest = scenetree.findObject(FOREST_PREFIX .. n)
+local function ourForest()
+  local forest = scenetree.findObject(FOREST)
   if not forest then
     forest = createObject('Forest')
     forest.canSave = false
-    forest:registerObject(FOREST_PREFIX .. n)
+    forest:registerObject(FOREST)
     scenetree.MissionGroup:addObject(forest)
   end
   return forest
 end
 
--- opts: level 1-3, swapTrees, kinds = { [terrain material index] = chance to plant there }
+-- opts: level 1-3, kinds = { [terrain material index] = chance to plant there }
 local function grow(opts)
   loadMaterials()
   local terrain = core_terrain.getTerrain()
   local level = LEVELS[opts.level]
   local mask, underWater = buildMask(), waterLevels()
-  local old = opts.swapTrees and takeOldPlants(level.max) or {}
+  local old = oldSpots(level.max)
 
   local minX, minY, maxX, maxY = 0, 0, 0, 0
   if terrain then
@@ -330,9 +334,7 @@ local function grow(opts)
     end
 
     if #spots > 0 then
-      local items = {}
-      made[#made + 1] = items
-      local data = ourForest(#made):getData()
+      local data = ourForest():getData()
       for _, s in ipairs(spots) do
         local group = PLANTS[s[4]]
         local plant = pick(group)
@@ -340,75 +342,95 @@ local function grow(opts)
         matrix:setFromEuler(turn)
         at:set(s[1], s[2], s[3] - 0.15)
         matrix:setPosition(at)
-        items[#items + 1] = data:createNewItem(itemType(plant, group), matrix, 0.8 + random() * 0.45)
+        made[#made + 1] = data:createNewItem(itemType(plant, group), matrix, 0.8 + random() * 0.45)
         M.planted = M.planted + 1
         if not loadedShapes[plant.shape] then
           loadedShapes[plant.shape] = true
-          coroutine.yield() -- the first plant of a shape loads its mesh
+          if not hurry then coroutine.yield() end -- the first plant of a shape loads its mesh
+        else
+          changed()
         end
       end
-      coroutine.yield()
     end
   end
   be:reloadCollision() -- only now can a car hit the new trunks
 end
 
--- Removes the jungle and puts the map's own plants back. It can be broken off and called again at any time.
--- The emptied Forests stay and are used again: deleting one whose trunks still collide can hang the game.
-local function undo()
-  if #made == 0 and #swapped == 0 then return end
+-- Both ways back can be broken off and started again at any time.
+-- The emptied Forest stays and is used again: deleting one whose trunks still collide can hang the game.
+local function removePalms()
+  local any = #made > 0
+  local forest = scenetree.findObject(FOREST)
+  local data = forest and forest:getData()
   while #made > 0 do
-    local items = made[#made]
-    local forest = scenetree.findObject(FOREST_PREFIX .. #made)
-    local data = forest and forest:getData()
-    while #items > 0 do
-      local item = table.remove(items)
-      if data then data:removeItem(item) end
-      changed()
-    end
-    made[#made] = nil
+    local item = table.remove(made)
+    if data then data:removeItem(item) end
+    changed()
   end
+  M.planted = 0
+  if any then
+    redraw()
+    if not hurry then be:reloadCollision() end
+  end
+end
+
+local function putOldPlantsBack()
+  local any = #swapped > 0
   while #swapped > 0 do
     local s = table.remove(swapped)
     local forest = scenetree.findObjectById(s.forest)
     if forest then forest:getData():addItem(s.item) end
     changed()
   end
-  redraw()
-  if not hurry then be:reloadCollision() end
+  M.taken = 0
+  if any then
+    redraw()
+    if not hurry then be:reloadCollision() end
+  end
 end
 
-local function run(work)
-  M.planted, M.taken, M.busy = 0, 0, true
-  job = coroutine.create(work)
+-- Puts work at the end of the list. Work it makes pointless is dropped, also when it is half done.
+local function add(kind, drops, work)
+  for i = #tasks, 1, -1 do
+    if tasks[i].kind == kind or tasks[i].kind == drops then table.remove(tasks, i) end
+  end
+  tasks[#tasks + 1] = { kind = kind, co = coroutine.create(work) }
+  M.busy = true
 end
 
-function M.start(opts)
-  run(function()
-    undo() -- what an earlier jungle left
+function M.takeOld() add('take', 'putBack', takeOldPlants) end
+function M.putBack() add('putBack', 'take', putOldPlantsBack) end
+function M.clear() add('clear', 'grow', removePalms) end
+function M.grow(opts)
+  add('grow', 'clear', function()
+    removePalms()
     grow(opts)
   end)
 end
 
--- Runs a slice of the work. Returns true when it has just ended, and the error if it failed.
+-- Runs a slice of the work. Returns the error if it failed.
 function M.update()
-  if not job then return false end
+  local task = tasks[1]
+  if not task then return nil end
   frameStart = clock()
-  local ok, err = coroutine.resume(job)
-  if ok and coroutine.status(job) ~= 'dead' then return false end
-  job, M.busy = nil, false
-  return true, not ok and tostring(err) or nil
+  local ok, err = coroutine.resume(task.co)
+  if not ok or coroutine.status(task.co) == 'dead' then
+    table.remove(tasks, 1)
+    M.busy = #tasks > 0
+  end
+  return not ok and tostring(err) or nil
 end
 
--- Takes the jungle away, over the next frames. `now`: at once, because the level or the Lua state goes away.
-function M.stop(now)
-  run(undo)
-  if now then
-    hurry = true
-    local _, err = M.update()
-    hurry = false
-    if err then error(err) end
+-- Takes everything back at once, because the level or the Lua state goes away.
+function M.leave()
+  tasks, hurry = {}, true
+  M.clear()
+  M.putBack()
+  while M.busy do
+    local err = M.update()
+    if err then log('E', TAG, 'jungle: ' .. err) end
   end
+  hurry = false
 end
 
 function M.onLevelEnd() materialsLoaded = false end

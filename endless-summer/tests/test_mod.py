@@ -9,7 +9,9 @@ Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
 objects, byName, nextId, calls = {}, {}, 0, { rebuild = 0, materialReload = 0, collision = 0 }
-files, events, clock = {}, {}, 0
+files, events, now = {}, {}, 0
+os.clock = function() now = now + 1e-6 return now end
+function frameTime() return 0.02 end
 local O = {}
 O.__index = O
 function O:getField(k) return self.f[k] or '' end
@@ -105,6 +107,7 @@ end
 function getMissionFilename() return mission or '' end
 function log(level, tag, msg) events[#events + 1] = level .. ' ' .. msg end
 function ui_message() end
+VariableRegistry = { get = function(name, default) return name == '$fps::waitForGPU' and 61.4 or default end }
 guihooks = { trigger = function(name, data) lastState = data end }
 function jsonReadFile(p) return files[p] end
 function jsonWriteFile(p, t) local c = {} for k, v in pairs(t) do c[k] = v end files[p] = c end
@@ -175,14 +178,18 @@ function render()
   end
   told = {}
 end
-function frames(n) for _ = 1, n do M.onUpdate(0.05) render() end end
+function frames(n) for _ = 1, n do M.onUpdate(0.05) render() now = now + frameTime() end end
 function terrainField(name, key)
   for _, o in pairs(objects) do if o.f.internalName == name then return o.f[key] end end
 end
 function jungleItemsPlanted()
   local out = {}
+  ownForests = 0
   for _, o in pairs(objects) do
-    if o.class == 'Forest' and o.name:find('^endlessSummer') then for _, i in pairs(o.items) do out[#out + 1] = i end end
+    if o.class == 'Forest' and o.name:find('^endlessSummer') then
+      ownForests = ownForests + 1
+      for _, i in pairs(o.items) do out[#out + 1] = i end
+    end
   end
   return out
 end
@@ -233,16 +240,18 @@ class ModTest(unittest.TestCase):
         return self.g
 
     def grow(self):
-        """Lets the mod work until the jungle stands."""
-        for _ in range(3000):
+        """Lets the mod work until everything is on and measured, returns the palms and bushes."""
+        self.g.frames(70)  # a start after loading a level waits 3 s
+        for _ in range(9000):
             self.g.frames(1)
-            if not self.g.package.loaded['ge/extensions/endlessSummer/jungle'].busy:
+            if not self.g.lastState.busy:
                 return list(self.g.jungleItemsPlanted().values())
-        self.fail('the jungle never gets finished')
+        self.fail('the mod never gets finished')
 
-    def settle(self):
-        self.grow()
-        self.g.frames(60)
+    settle = grow
+
+    def steps(self):
+        return [(x.label, x.off) for x in self.g.lastState.steps.values()]
 
     def load(self):
         self.lua.globals().M = self.lua.execute(self.source)
@@ -315,18 +324,58 @@ class ModTest(unittest.TestCase):
         g.stubborn = False
         g.byName['theForest']['items'] = self.lua.table()
 
-    def test_slow_frames_are_reported(self):
+    def test_frame_rate_is_measured_after_every_part(self):
         g = self.start()
-        self.lua.execute('local real = os.clock; late = 0; os.clock = function() return real() + late end')
-        self.load()
         self.set('enabled', True)
-        g.late = 2
-        g.frames(1)
-        self.assertEqual(g.lastState.slowest, None)
-        g.M.requestState()
-        self.assertEqual(g.lastState.slowest.phase, 'ground')
-        self.assertAlmostEqual(g.lastState.slowest.seconds, 2, delta=0.5)
+        self.settle()
+        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes')])
+        self.assertEqual((g.lastState.steps[1].fps, g.lastState.steps[1].wait), (50, 61))
+        self.assertEqual(g.lastState.version, json.loads((MOD / 'ui/modules/apps/EndlessSummer/app.json').read_text())['version'])
+        self.assertEqual(g.ownForests, 1)
+        self.set('sky', False)
+        self.settle()
+        self.assertEqual(self.steps(), [('Before', False)])
         g.M.report()
+
+    def test_a_part_that_ruins_the_frame_rate_goes(self):
+        g = self.start()
+        forest_before = len(list(g.byName['theForest']['items'].keys()))
+        # 1 FPS as soon as more than 100 palms stand
+        self.lua.execute('function frameTime() return #jungleItemsPlanted() > 100 and 1 or 0.01 end')
+        self.set('enabled', True)
+        self.assertEqual(self.grow(), [])
+        self.assertEqual(self.steps()[-4:], [('Old trees out', False), ('Palms', True), ('Without it', False), ('Green bushes', False)])
+        self.assertFalse(g.lastState.needsReload)
+        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), forest_before)  # no bare map
+        self.assertIn('es_lush', g.shown['desert_sand'])
+        self.assertNotEqual(g.coverLayers(), '')
+        self.set('sky', False)  # another setting does not bring them back
+        self.assertEqual(self.grow(), [])
+        self.set('jungle', 2)   # a click on theirs does
+        self.settle()
+        self.assertIn(('Palms', True), self.steps())
+        self.set('guard', False)
+        self.assertGreater(len(self.grow()), 100)
+
+    def test_ground_plants_too_slow_and_damage_that_stays(self):
+        g = self.start()
+        self.lua.execute('hurt = false function frameTime() coverLayers() hurt = hurt or covers > 0 return hurt and 0.07 or 0.01 end')
+        self.set('enabled', True)
+        self.settle()
+        self.assertIn(('Ground plants', True), self.steps())
+        self.assertEqual(g.coverLayers(), '')
+        self.assertTrue(g.lastState.needsReload)
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(self.steps(), [('Summer off', False)])
+        self.assertTrue(g.lastState.needsReload)
+
+    def test_a_slow_computer_keeps_everything(self):
+        g = self.start()
+        self.lua.execute('function frameTime() return 0.05 + #jungleItemsPlanted() * 1e-5 end')
+        self.set('enabled', True)
+        self.assertGreater(len(self.grow()), 500)
+        self.assertNotIn(True, [off for _, off in self.steps()])
 
     def test_editor_save_while_the_old_trees_come_back(self):
         g = self.start()
@@ -336,7 +385,6 @@ class ModTest(unittest.TestCase):
         self.set('enabled', False)
         g.M.onEditorBeforeSaveLevel()
         g.render()
-        while g.M.onUpdate(0.05) or g.package.loaded['ge/extensions/endlessSummer/jungle'].busy: pass
         self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
         self.settle()
         self.assertEqual(g.snapshot(), before)
@@ -382,7 +430,6 @@ class ModTest(unittest.TestCase):
         before = g.snapshot()
         self.set('enabled', True)
         self.grow()
-        g.frames(1)
         self.assertIn('Jungle Rock Island', g.lastState.error)
         self.assertEqual(g.byName['endlessSummer_cover_1'].f['material#0'], 'endlessSummer_grass')
         self.assertIn('es_lush', g.shown['desert_sand'])
@@ -394,6 +441,7 @@ class ModTest(unittest.TestCase):
     def test_leafy_ground_copies_the_jungle_maps_plants(self):
         g = self.start()
         self.set('enabled', True)
+        self.settle()
         f = g.byName['endlessSummer_cover_1'].f
         self.assertEqual(f['material#0'], 'plants_grasses_v2')
         self.assertEqual(f['billboardUVs#0'], '0 0.75 0.25 0.25')
@@ -412,37 +460,40 @@ class ModTest(unittest.TestCase):
     def test_quick_off_on_off_keeps_the_originals(self):
         g = self.start()
         before = g.snapshot()
-        for on in (True, False, True, False):
+        for on, frames in ((True, 14), (False, 3), (True, 200), (False, 1), (True, 420), (False, 2), (True, 520), (False, 0), (True, 3), (False, 0)):
             self.set('enabled', on)
-            g.frames(14)  # switched off again while the jungle is still being planted
+            g.frames(frames)  # switched off again half way
         self.settle()
         self.assertEqual(g.snapshot(), before)
 
     def test_beach_stays_sandy_only_with_water(self):
         g = self.start(water=-5)
         self.set('enabled', True)
-        g.frames(20)
+        self.settle()
         self.assertEqual(g.shown['BeachSand'], '/levels/x/BeachSand.png')
         self.set('beaches', False)
-        g.frames(20)
+        self.settle()
         self.assertIn('es_lush', g.shown['BeachSand'])
 
     def test_changing_one_setting_leaves_the_rest_alone(self):
         g = self.start()
         self.set('enabled', True)
-        g.frames(20)
+        self.settle()
         updates = g.calls.rebuild
         self.set('grass', 3)
         self.set('sky', False)
-        g.frames(20)
+        self.settle()
         self.assertEqual(g.calls.rebuild, updates)
         self.assertAlmostEqual(g.sky.cloud, 0.6)
         self.set('grass', 0)
+        self.settle()
         self.assertEqual(g.coverLayers(), '')
 
     def test_players_own_sky_is_kept(self):
         g = self.start()
         self.set('enabled', True)
+        self.settle()
+        self.assertAlmostEqual(g.sky.cloud, 0.15)
         g.sky.cloud = 0.9
         self.set('enabled', False)
         self.assertAlmostEqual(g.sky.cloud, 0.9)
@@ -475,17 +526,18 @@ class ModTest(unittest.TestCase):
     def test_level_end_and_next_level(self):
         g = self.start()
         self.set('enabled', True)
+        self.settle()
         g.M.onClientEndMission()
         self.assertEqual(g.coverLayers(), '')
         g.M.onClientStartMission('x')
-        g.frames(40)
+        self.settle()
         self.assertNotEqual(g.coverLayers(), '')
         self.assertGreater(len(self.grow()), 100)
 
     def test_odd_texture_size_is_left_alone(self):
         g = self.start(size=16384)
         self.set('enabled', True)
-        g.frames(20)
+        self.settle()
         self.assertEqual(g.shown['desert_sand'], '/levels/x/desert_sand.png')
 
     def test_no_level(self):
