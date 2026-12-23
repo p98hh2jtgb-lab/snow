@@ -139,8 +139,7 @@ def grass():
 
 
 def tracks():
-    """One tyre track, seen from above. Both decals are square. The long one has the track in the middle quarter and
-    nothing beside it, the print is the first quarter of its length."""
+    """One tyre track, seen from above, driven upwards. Four tyre widths long and tileable. A print is a quarter of it."""
     w, h = 256, 1024
     x = np.linspace(-1, 1, w)[None, :]
     y = np.arange(h)[:, None] / h
@@ -155,11 +154,7 @@ def tracks():
     mix = np.clip(0.42 - 0.35 * lugs + 0.16 * clods + 0.1 * grain, 0, 1)[..., None]
     colour = soil * (1 - mix) + straw * mix
     colour, alpha = np.clip(colour, 0, 255).astype(np.uint8), (alpha * 255).astype(np.uint8)
-    beside = (h - w) // 2
-    wide = np.empty((h, h, 3), np.uint8)
-    wide[:] = soil
-    wide[:, beside:beside + w] = colour
-    for name, b, o in (('print', colour[:w], alpha[:w]), ('long', wide, np.pad(alpha, ((0, 0), (beside, beside))))):
+    for name, b, o in (('print', colour[-w:], alpha[-w:]), ('road', colour, alpha)):
         Image.fromarray(b, 'RGB').save(TRACKS / f'es_track_{name}_b.color.png', optimize=True)
         Image.fromarray(o, 'L').save(TRACKS / f'es_track_{name}_o.data.png', optimize=True)
 

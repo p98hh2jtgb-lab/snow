@@ -31,6 +31,9 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
       scope.$on('EndlessSummerState', function (_, state) {
         scope.$evalAsync(function () { scope.s = state })
       })
+      scope.$on('EndlessSummerTracks', function (_, now) {
+        scope.$evalAsync(function () { scope.t = now })
+      })
       bngApi.engineLua('extensions.endlessSummer.requestState()')
     }
   }

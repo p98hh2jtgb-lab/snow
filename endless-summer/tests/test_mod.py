@@ -54,6 +54,14 @@ function O:updateMaterial(i, name)
 end
 -- roads and forests
 function O:getEdgeCount() return #self.edges end
+-- The engine shows a road half a second after its last change, one with a material of ours is never changed again
+function O:insertNodeNoRegen(p, width, at)
+  assert(at == -1 and self.name and self.f.material == 'endlessSummer_track_road' and byName[self.f.material] and not self.since)
+  assert(math.abs(tonumber(self.f.textureLength) - 4 * width) < 0.001)
+  self.edges, self.half = self.edges or {}, width / 2
+  self.edges[#self.edges + 1] = vec3(p.x, p.y, p.z)
+end
+function O:regenerate() assert(#self.edges >= 2 and not self.since) self.since = ticks roadsMade = roadsMade + 1 end
 function O:getMiddleEdgePosition(i) return self.edges[i + 1] end
 function O:getLeftEdgePosition(i) local e = self.edges[i + 1] return vec3(e.x + self.half, e.y, 0) end
 function O:getData() return self end
@@ -92,16 +100,19 @@ be = { reloadCollision = function()
   for i, m in ipairs(byName.theTerrain.mats) do grip[m.f.internalName] = m.f.groundmodelName end
 end, getPlayerVehicle = function() return car end }
 function newCar(x, y)
-  car = { x = x, y = y, z = 10, high = 0 }
+  car = { x = x, y = y, z = 10, high = 0, turn = 0 }
   local nodes = { [0] = { -0.9, 1.3 }, { -0.7, 1.3 }, { 0.9, 1.3 }, { 0.7, 1.3 }, { -0.9, -1.3 }, { -0.7, -1.3 }, { 0.9, -1.3 }, { 0.7, -1.3 } }
   function car:getId() return 77777 end
   function car:getJBeamFilename() return 'pigeon' end
   function car:getPosition() return vec3(self.x, self.y, self.z + self.high) end
-  function car:getDirectionVector() return vec3(0, 1, 0) end
+  function car:getDirectionVector() return vec3(-math.sin(self.turn), math.cos(self.turn), 0) end
   function car:getDirectionVectorUp() return vec3(0, 0, 1) end
   function car:getWheelCount() return 4 end
   function car:getWheelAxisNodes(i) return { i * 2, i * 2 + 1 } end
-  function car:getNodePosition(n) return vec3(nodes[n][1], nodes[n][2], 0.35) end
+  function car:getNodePosition(n)
+    local x, y, c, s = nodes[n][1], nodes[n][2], math.cos(self.turn), math.sin(self.turn)
+    return vec3(x * c - y * s, x * s + y * c, 0.35)
+  end
   function car:queueLuaCommand(text) -- runs in a Lua of its own
     local wheels = {}
     for i = 0, 3 do wheels[i] = { node1 = i * 2, node2 = i * 2 + 1, radius = 0.35 } end
@@ -111,43 +122,78 @@ function newCar(x, y)
     setfenv(assert(loadstring(text)), env)()
   end
 end
+function wheelAt(i)
+  local a, b = car:getNodePosition(i * 2), car:getNodePosition(i * 2 + 1)
+  return car.x + (a.x + b.x) / 2, car.y + (a.y + b.y) / 2
+end
+-- like a real car: the rear axle goes where the car points, steer = 1 / radius of the curve
+function steer(speed, curve, n)
+  for _ = 1, n do
+    local rear = { car.x + 1.3 * math.sin(car.turn), car.y - 1.3 * math.cos(car.turn) }
+    rear = { rear[1] - speed * math.sin(car.turn), rear[2] + speed * math.cos(car.turn) }
+    car.turn = car.turn + speed * curve
+    move = { rear[1] - 1.3 * math.sin(car.turn) - car.x, rear[2] + 1.3 * math.cos(car.turn) - car.y }
+    frames(1)
+  end
+  move = nil
+end
 function drive(dx, dy, n) move = { dx, dy } frames(n) move = nil end
 -- decals: squares that are cut to the ground, found by their number
-decals, decalsMade = {}, 0
+decals, decalsMade, roadsMade, ticks = {}, 0, 0, 0
 Engine = { Render = { DecalMgr = {
-  addDecalTangent = function(pos, up, right, template, size, frame, flags, alpha)
-    assert(template.class == 'DecalData' and template.name and template.f.size == '1' and byName[template.f.material])
+  addDecalTangent = function(pos, up, left, template, size, frame, flags, alpha)
+    assert(template.class == 'DecalData' and template.name and template.f.size == '1' and byName[template.f.material].class == 'Material')
     assert(frame == -1 and flags == 1 and alpha == 1) -- 0: gone after some seconds, 2: saved with the map
-    assert(math.abs(up:dot(right)) < 1e-6 and math.abs(up:length() - 1) < 1e-6 and math.abs(right:length() - 1) < 1e-6)
+    assert(math.abs(up:dot(left)) < 1e-6 and math.abs(up:length() - 1) < 1e-6 and math.abs(left:length() - 1) < 1e-6)
     local id = 0
     while decals[id] do id = id + 1 end
     decalsMade = decalsMade + 1
-    local long = template.f.material == 'endlessSummer_track_long'
-    decals[id] = { id = id, template = template, size = size, x = pos.x, y = pos.y, z = pos.z, up = up, wide = long and size / 4 or size,
-      ux = up.y * right.z - up.z * right.y, uy = up.z * right.x - up.x * right.z }
+    decals[id] = { id = id, template = template, size = size, x = pos.x, y = pos.y, z = pos.z, up = up, 
+      ux = left.y * up.z - left.z * up.y, uy = left.z * up.x - left.x * up.z }
     return decals[id]
   end,
   getDecalInstance = function(id) return decals[id] end,
   removeDecal = function(decal) assert(decals[decal.id] == decal) decals[decal.id] = nil end,
 } } }
+-- everything that is a track in this picture: { x, y = middle, ux, uy = the way, long, wide }
 function tracks()
   local out = {}
-  for _, d in pairs(decals) do out[#out + 1] = d end
+  for _, d in pairs(decals) do out[#out + 1] = { x = d.x, y = d.y, z = d.z, up = d.up, ux = d.ux, uy = d.uy, long = d.size, wide = d.size } end
+  for id = 1, nextId do
+    local o = objects[id]
+    if o and o.since and ticks - o.since >= 0.5 then
+      for i = 2, #o.edges do
+        local a, b = o.edges[i - 1], o.edges[i]
+        local l = math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+        out[#out + 1] = { x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = (a.z + b.z) / 2, ux = (b.x - a.x) / l, uy = (b.y - a.y) / l,
+          long = l, wide = 2 * o.half, road = true }
+      end
+    end
+  end
   return out
 end
+function live() local n = 0 for _ in pairs(decals) do n = n + 1 end return n end
+function ourRoads() local n = 0 for _, o in pairs(objects) do if o.since then n = n + 1 end end return n end
 -- how far a point is from the nearest track, 0 on one
-function off(x, y)
+function off(x, y, list)
   local best = math.huge
-  for _, d in pairs(decals) do
+  for _, d in ipairs(list or tracks()) do
     local ax, ay = x - d.x, y - d.y
-    local along, across = math.abs(ax * d.ux + ay * d.uy) - d.size / 2, math.abs(ax * d.uy - ay * d.ux) - d.wide / 2
+    local along, across = math.abs(ax * d.ux + ay * d.uy) - d.long / 2, math.abs(ax * d.uy - ay * d.ux) - d.wide / 2
     best = math.min(best, math.sqrt(math.max(along, 0) ^ 2 + math.max(across, 0) ^ 2))
   end
   return best
 end
+-- the way of the wheels, `path` is filled by frames(). The worst distance from a track, of its last n points
+path = {}
+function bare(n)
+  local worst, list = 0, tracks()
+  for i = math.max(1, #path - n), #path do worst = math.max(worst, off(path[i][1], path[i][2], list)) end
+  return worst
+end
 function gap() -- how far the worst wheel is from its track
-  local worst = 0
-  for _, w in ipairs({ { -0.8, 1.3 }, { 0.8, 1.3 }, { -0.8, -1.3 }, { 0.8, -1.3 } }) do worst = math.max(worst, off(car.x + w[1], car.y + w[2])) end
+  local worst, list = 0, tracks()
+  for i = 0, 3 do local x, y = wheelAt(i) worst = math.max(worst, off(x, y, list)) end
   return worst
 end
 Sim = { getDataBlockSet = function() return { addObject = function() end } end }
@@ -176,7 +222,7 @@ scenetree = {
   end,
 }
 function loadJsonMaterialsFile(path)
-  if path:find('endlessSummer/tracks') then for _, n in ipairs({ 'print', 'long' }) do createObject('Material', 'endlessSummer_track_' .. n, { version = '1.5' }) end end
+  if path:find('endlessSummer/tracks') then for _, n in ipairs({ 'print', 'road' }) do createObject('Material', 'endlessSummer_track_' .. n, { version = '1.5' }) end end
   if path:find('endlessSummer/grass') then createObject('Material', 'endlessSummer_grass', { version = '1.5' }) end
   if path:find('jungle_rock_island/art/shapes/groundcover') then createObject('Material', 'plants_grasses_v2', { version = '1.5' }) end
 end
@@ -184,7 +230,7 @@ function getMissionFilename() return mission or '' end
 function log(level, tag, msg) events[#events + 1] = level .. ' ' .. msg end
 function ui_message() end
 VariableRegistry = { get = function(name, default) return name == '$fps::waitForGPU' and 61.4 or default end }
-guihooks = { trigger = function(name, data) lastState = data end }
+guihooks = { trigger = function(name, data) if name == 'EndlessSummerState' then lastState = data else lastTracks = data end end }
 function jsonReadFile(p) return files[p] end
 function jsonWriteFile(p, t) local c = {} for k, v in pairs(t) do c[k] = v end files[p] = c end
 sky = { cloud = 0.6, fog = 0.002, time = 0.4 }
@@ -261,6 +307,8 @@ function frames(n)
     M.onUpdate(0.05)
     if move then car.x, car.y = car.x + move[1], car.y + move[2] end -- the picture shows the car here
     M.onPreRender(0.05)
+    ticks = ticks + 0.05
+    if move then for i = 0, 3 do path[#path + 1] = { wheelAt(i) } end end
     render()
     now = now + frameTime()
   end
@@ -616,8 +664,10 @@ class ModTest(unittest.TestCase):
         self.settle()
         self.assertEqual(dict(g.grip), before)
 
-    def car(self, x, y):
+    def car(self, x, y, meadow=False):
         g = self.start()
+        if meadow:  # green everywhere, no dirt track
+            self.lua.execute("getmetatable(byName.theTerrain).__index.getMaterialIdxWs = function() return 0 end byName.track2:setField('drivability', 0, '-1')")
         g.newCar(x, y)
         self.set('jungle', 0)
         self.set('enabled', True)
@@ -629,8 +679,9 @@ class ModTest(unittest.TestCase):
         g = self.car(-500, 0)
         g.drive(0, 0.5, 120)  # 60 m over the green sand
         self.assertEqual({round(d.x, 2) for d in g.tracks().values()}, {-500.8, -499.2})
+        self.assertEqual({round(d.uy, 3) for d in g.tracks().values()}, {1})  # the tread points the same way in both kinds
         self.assertTrue(all(g.off(x, y / 10) < 0.01 for x in (-500.8, -499.2) for y in range(5, 610)))  # no holes
-        self.assertLess(len(g.tracks()), 160)  # 2 x 63 m, the rear wheels roll in the track of the front ones
+        self.assertLess(g.decalsMade, 2 * 63 / 0.22 + 5)  # the rear wheels roll in the track of the front ones
         n = g.decalsMade
         g.car.high = 3  # a jump
         g.drive(0, 0.5, 40)
@@ -646,6 +697,7 @@ class ModTest(unittest.TestCase):
         self.assertEqual(g.decalsMade, n)
         self.set('tracks', False)
         self.assertEqual(len(g.tracks()), 0)
+        self.assertEqual((g.live(), g.ourRoads()), (0, 0))
 
     def test_tracks_reach_the_wheels_in_every_picture(self):
         g = self.car(-500, 0)
@@ -669,14 +721,57 @@ class ModTest(unittest.TestCase):
             g.drive(0, step, 100)
             self.assertLess(g.decalsMade, 4000)
 
-    def test_tracks_in_a_curve(self):
-        g = self.car(-490, 0)
-        for i in range(200):
-            g.drive(0.3 * math.cos(i / 40), 0.3 * math.sin(i / 40), 1)
-            if i > 10:
-                self.assertLess(g.gap(), 0.15)
-        for d in g.tracks().values():
-            self.assertAlmostEqual(d.ux ** 2 + d.uy ** 2, 1, 5)
+    def test_tracks_in_curves(self):
+        g = self.car(0, 0, meadow=True)
+        for speed, curve in ((0.3, 0), (0.3, 1 / 12), (0.3, -1 / 6), (0.1, 1 / 5), (0.6, 1 / 15)):
+            for i in range(60):
+                g.steer(speed, curve, 1)
+                if curve or i > 5:
+                    self.assertLess(g.gap(), 0.15)
+        self.assertLess(g.bare(1000), 0.15)
+
+    def test_tracks_stay_whole_and_cheap_while_they_become_roads(self):
+        g = self.car(0, 0, meadow=True)
+        lap = [(0.5, 0, 60), (0.5, 1 / 10, 63), (0.3, 0, 30), (0.5, -1 / 8, 50), (1.4, 0, 60), (0.5, 1 / 10, 63), (1, 0, 120), (0.2, 1 / 6, 50)]
+        way = 0
+        for speed, curve, n in lap * 3:
+            for i in range(n):
+                g.steer(speed, curve, 1)
+                way += speed
+                self.assertLessEqual(g.live(), 800)
+                if i % 7 == 0:
+                    self.assertLess(g.bare(1200), 0.15)  # in no picture is there a hole
+        self.assertGreater(way, 900)
+        self.assertLess(g.live(), 800)
+        self.assertLess(g.ourRoads() / way, 0.45)  # a few per 10 m, not one per bit of curve
+        n = g.live()
+        g.steer(0, 0, 100)
+        self.assertLessEqual(g.live(), n)
+
+    def test_donuts_do_not_fill_the_place_with_prints(self):
+        g = self.car(0, 0, meadow=True)
+        for i in range(900):
+            g.steer(0.4, 1 / 5 + 0.03 * math.sin(i / 60), 1)
+            self.assertLessEqual(g.live(), 800)
+        self.assertLess(g.bare(2000), 0.15)
+
+    def test_on_foot_the_last_tracks_become_roads_too(self):
+        g = self.car(0, 0, meadow=True)
+        g.drive(0, 0.5, 100)
+        self.lua.execute("function car:getJBeamFilename() return 'unicycle' end")
+        g.drive(0, 0.5, 21)  # it looks once in a second
+        n = g.decalsMade
+        g.drive(0, 0.5, 100)
+        self.assertEqual((g.decalsMade, g.live()), (n, 0))
+        self.assertLess(max(g.off(x, y / 10) for x in (-0.8, 0.8) for y in range(0, 510)), 0.15)
+
+    def test_another_car_takes_over(self):
+        g = self.car(-500, 0)
+        g.drive(0, 0.5, 60)
+        self.lua.execute('newCar(-480, 0) function car:getId() return 88888 end')
+        g.drive(0, 0.5, 400)
+        self.assertLess(g.live(), 400)
+        self.assertLess(g.bare(5000), 0.15)
 
     def test_tracks_lie_on_a_slope(self):
         g = self.car(-500, 0)
@@ -689,31 +784,31 @@ class ModTest(unittest.TestCase):
         self.assertGreater(len(ds), 30)
         for d in ds:
             self.assertAlmostEqual(d.z, 10 + 0.5 * (d.y - 1.3), 5)
-            self.assertAlmostEqual(d.up.y / d.up.z, -0.5, 5)
+            if not d.road:
+                self.assertAlmostEqual(d.up.y / d.up.z, -0.5, 5)
 
     def test_the_oldest_tracks_go(self):
         g = self.car(-500, -400)
-        for i in range(4):
+        for i in range(12):
             g.drive(0, 1.6 if i % 2 == 0 else -1.6, 460)
             g.drive(1.6, 0, 3)
-        first = min(d.x for d in g.tracks().values())
-        for i in range(8):
-            g.drive(0, 1.6 if i % 2 == 0 else -1.6, 460)
-            g.drive(1.6, 0, 3)
-            self.assertLessEqual(len(g.tracks()), 6000)
-        self.assertGreater(len(g.tracks()), 5900)
+            self.assertLessEqual(g.ourRoads(), 1000)
+            if i == 1:
+                first = min(d.x for d in g.tracks().values())
+        self.assertGreater(g.roadsMade, 1100)
+        self.assertEqual(g.ourRoads(), 1000)
         self.assertGreater(min(d.x for d in g.tracks().values()), first)
         g.M.onClientEndMission()
-        self.assertEqual(len(g.tracks()), 0)
+        self.assertEqual((g.live(), g.ourRoads()), (0, 0))
 
     def test_decals_of_others_stay(self):
         g = self.car(-500, 0)
         g.drive(0, 0.5, 60)
         # the engine threw ours away and gave the numbers to decals of the map
         self.lua.execute("for id in pairs(decals) do decals[id] = { id = id, template = { getName = function() return 'crossing_white' end } } end")
-        n = len(g.tracks())
+        n = g.live()
         self.set('enabled', False)
-        self.assertEqual(len(g.tracks()), n)
+        self.assertEqual((g.live(), g.ourRoads()), (n, 0))
 
     def test_game_without_the_jungle_map(self):
         g = self.start(jungle=False)

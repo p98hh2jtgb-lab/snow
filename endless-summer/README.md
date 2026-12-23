@@ -4,13 +4,17 @@ BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island. They are used by path, not copied into the mod.
 
-**Status: 0.7, not tried in the game yet** (only against the fake engine in `tests/`). 0.6 was tried in the game on a Utah-like map with an 8 GB card: 98 to 120 FPS and no old conifers to be seen, but fresh tyre tracks appeared only when the car stopped.
+**Status: 0.8, not tried in the game yet** (only against the fake engine in `tests/`). 0.7 was tried in the game on a Utah-like map with an 8 GB card: tyre tracks appear right behind the wheels, but the frame rate fell to 40 to 55 FPS while driving, with the CPU as the limit.
 
-New in 0.7:
+New in 0.8:
 
-- **Tyre tracks in real time:** the wheels now lay decals, the kind the world editor places by hand. The engine shows such a decal in the next picture. 0.5 and 0.6 drew the tracks as decal roads. In the open source version of the engine a road is shown half a second after its last change, and tracks change all the time while the car drives.
-- A track ends under the tyre, at most half a tyre width from its middle, at any speed.
-- The rear wheels leave no second track in the one of the front wheels, so there is less to draw.
+- **Tyre tracks cost the same however far you drive.** The engine sorts and copies every decal near the camera for every frame, and 0.7 added about 3 per metre, up to 6000. Now only the last stretch behind the car is made of decals, a few hundred. About 20 m behind the car they turn into decal roads, which lie ready in video memory.
+- Looking up whether a wheel is on a road is about 30 times faster on big maps, and the roads are prepared while the mod switches on, not when the car gets there.
+- The panel shows what the tracks cost: fresh prints, old stretches and the time the mod itself needs per frame.
+
+Since 0.7:
+
+- **Tyre tracks in real time:** a track ends under the tyre, at most half a tyre width from its middle, at any speed. 0.5 and 0.6 drew it as one growing decal road, which the engine shows only half a second after its last change.
 
 Since 0.6:
 
@@ -19,7 +23,7 @@ Since 0.6:
 Since 0.5:
 
 - **No dust on grass:** the green ground gets the game's own `GRASS` ground model, so the tyres throw up bits of grass and have the grip of grass. Dirt tracks, sand beaches and roads keep theirs.
-- Tyre tracks stay until the mod is switched off or the map ends. After about 3 km on grass the oldest go.
+- Tyre tracks stay until the mod is switched off or the map ends. After about 3 to 5 km on grass the oldest go.
 - Tall things the mod did not recognise as trees are listed in the panel after **Still standing**.
 
 The parts come on one after the other and the frame rate is measured after each. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). The numbers are under the main button of the panel.
@@ -28,7 +32,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.7**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.8**.
 
 A key can be bound under Options > Controls > Gameplay.
 
@@ -46,7 +50,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 
 ## If something looks wrong
 
-The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
+The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. They were measured once, right after the part came on, usually with the car standing. They do not change while you drive. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
 
 ## Development
 
