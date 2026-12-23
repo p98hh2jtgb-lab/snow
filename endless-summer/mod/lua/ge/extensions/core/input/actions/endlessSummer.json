@@ -1,0 +1,3 @@
+{
+  "endlessSummer_toggle": {"cat": "gameplay", "order": 90, "ctx": "tlua", "onDown": "extensions.endlessSummer.toggle()", "title": "Endless Summer on/off", "desc": "Turns the map green, or back to how it was"}
+}

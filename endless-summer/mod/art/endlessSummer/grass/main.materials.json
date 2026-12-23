@@ -1,0 +1,24 @@
+{
+  "endlessSummer_grass": {
+    "class": "Material",
+    "name": "endlessSummer_grass",
+    "mapTo": "unmapped_mat",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/grass/es_grass_b.color.png",
+        "opacityMap": "/art/endlessSummer/grass/es_grass_o.data.png",
+        "roughnessFactor": 0.85,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "alphaTest": true,
+    "alphaRef": 80,
+    "doubleSided": true,
+    "annotation": "GRASS",
+    "groundType": "GRASS"
+  }
+}

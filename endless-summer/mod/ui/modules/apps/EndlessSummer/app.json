@@ -1,0 +1,10 @@
+{
+  "domElement": "<endless-summer></endless-summer>",
+  "name": "Endless Summer",
+  "types": ["ui.apps.categories.utility"],
+  "description": "Turn any map green: grass, flowers and summer sky, even in the desert",
+  "css": {"left": "20px", "top": "120px", "width": "260px", "height": "390px"},
+  "author": "p98hh2jtgb-lab",
+  "version": "0.1",
+  "directive": "endlessSummer"
+}
