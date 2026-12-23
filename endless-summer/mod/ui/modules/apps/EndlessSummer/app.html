@@ -15,7 +15,7 @@
   <div ng-if="s">
     <button class="main" ng-class="{on: s.enabled}" ng-click="set('enabled', !s.enabled)">{{ s.enabled ? 'Summer is ON' : 'Summer is OFF' }}</button>
     <div class="error" ng-if="s.error">{{ s.error }}</div>
-    <div class="info" ng-if="s.enabled">{{ s.busy ? 'Planting the jungle…' : s.counts.terrain + ' green grounds, ' + s.counts.grass + ' leafy, ' + s.counts.jungle + ' plants' }}</div>
+    <div class="info" ng-if="s.enabled">{{ s.busy ? 'Planting the jungle…' : s.counts.terrain + ' green grounds, ' + s.counts.grass + ' leafy, ' + s.counts.jungle + ' plants, ' + s.counts.oldTrees + ' old trees out' }}<span ng-if="s.slowest"><br>Slowest frame {{ s.slowest.seconds | number:1 }} s ({{ s.slowest.phase }})</span></div>
     <label ng-repeat="w in switches"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
     <div ng-repeat="v in sliders">
       <div>{{ v.label }}</div>

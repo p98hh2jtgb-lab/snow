@@ -8,7 +8,7 @@ MOD = Path(__file__).resolve().parent.parent / 'mod'
 Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
-objects, byName, nextId, calls = {}, {}, 0, { updateMaterial = 0, materialReload = 0, collision = 0 }
+objects, byName, nextId, calls = {}, {}, 0, { rebuild = 0, materialReload = 0, collision = 0 }
 files, events, clock = {}, {}, 0
 local O = {}
 O.__index = O
@@ -40,8 +40,8 @@ function O:getHeight(p) return p.x > 384 and (p.x - 384) * 3 or 10 end
 function O:updateMaterial(i, name)
   local mat = self.mats[i + 1]
   assert(mat.f.internalName == name, 'wrong terrain material index')
-  calls.updateMaterial = calls.updateMaterial + 1
-  shown[name] = mat.f.baseColorBaseTex -- what the player sees
+  dirty = true
+  told[name] = true
 end
 -- roads and forests
 function O:getEdgeCount() return #self.edges end
@@ -51,14 +51,17 @@ function O:getData() return self end
 function O:getItems() local out = {} for _, i in pairs(self.items) do out[#out + 1] = i end return out end
 function O:createNewItem(data, m, scale)
   assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.dae$'))
-  local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale }
-  self:addItem(setmetatable({
+  local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale,
     getPosition = function(i) return i.pos end,
-    getData = function(i) return { getShapeFile = function() return i.data.f.shapeFile end } end }, { __index = item }))
+    getData = function(i) return { getShapeFile = function() return i.data.f.shapeFile end } end }
+  self:addItem(item)
   return item
 end
 function O:addItem(item) assert(not self.items[item]) self.items[item] = item end
-function O:removeItem(item) assert(self.items[item], 'item is not in this forest') self.items[item] = nil end
+function O:removeItem(item)
+  assert(self.items[item], 'item is not in this forest')
+  if not stubborn then self.items[item] = nil end
+end
 
 local V = {}
 V.__index = V
@@ -115,7 +118,8 @@ core_environment = {
 }
 function layer(name, gm)
   return createObject('TerrainMaterial', nil, { internalName = name, groundmodelName = gm,
-    baseColorBaseTex = '/levels/x/' .. name .. '.png', baseColorBaseTexSize = '2048' })
+    baseColorBaseTex = '/levels/x/' .. name .. '.png', baseColorBaseTexSize = '2048',
+    normalBaseTex = '/levels/x/' .. name .. '_nm.png', heightMacroTex = name == 'snow_deep' and '/levels/x/snow_h.png' or '' })
 end
 function level(size, water)
   mission = '/levels/johnson_valley/main.level.json'
@@ -127,7 +131,7 @@ function level(size, water)
   t.mats = { layer('desert_sand', 'SAND'), layer('rock_cliff', 'ROCK'), layer('asphalt', 'ASPHALT'),
     layer('dirt_road', 'DIRT'), layer('BeachSand', 'SAND'), layer('grass_dry', 'GRASS'), layer('snow_deep', 'SNOW'),
     layer('dirt_loose', 'DIRT_DUSTY') }
-  shown = {}
+  shown, told, dirty = {}, {}, false
   for _, m in ipairs(t.mats) do shown[m.f.internalName] = m.f.baseColorBaseTex end
   -- a dirt track along the whole of the stripe that is called dirt_loose, and one across the desert
   for i, line in ipairs({ { 448, -512, 448, 512, 30 }, { -450, -512, -450, 512, 4 } }) do
@@ -162,7 +166,16 @@ function snapshot()
   table.sort(out)
   return table.concat(out, '\n') .. string.format('\n%.6f %.6f', sky.cloud, sky.fog)
 end
-function frames(n) for _ = 1, n do M.onUpdate(0.05) end end
+-- After any change the engine builds the textures of the whole terrain again, once per frame. That is the slow part.
+function render()
+  if not dirty then return end
+  dirty, calls.rebuild = false, calls.rebuild + 1
+  for _, mat in ipairs(byName.theTerrain.mats) do
+    if told[mat.f.internalName] then shown[mat.f.internalName] = mat.f.baseColorBaseTex end
+  end
+  told = {}
+end
+function frames(n) for _ = 1, n do M.onUpdate(0.05) render() end end
 function terrainField(name, key)
   for _, o in pairs(objects) do if o.f.internalName == name then return o.f[key] end end
 end
@@ -175,8 +188,12 @@ function jungleItemsPlanted()
 end
 function coverLayers()
   local out = {}
+  covers = 0
   for _, o in pairs(objects) do
-    if o.class == 'GroundCover' and o.f['material#0'] ~= 'endlessSummer_grass' then out[#out + 1] = o.f['layer#0'] end
+    if o.class == 'GroundCover' then
+      covers = covers + 1
+      if o.f['material#0'] ~= 'endlessSummer_grass' then out[#out + 1] = o.f['layer#0'] end
+    end
   end
   table.sort(out)
   return table.concat(out, ' ')
@@ -223,6 +240,10 @@ class ModTest(unittest.TestCase):
                 return list(self.g.jungleItemsPlanted().values())
         self.fail('the jungle never gets finished')
 
+    def settle(self):
+        self.grow()
+        self.g.frames(60)
+
     def load(self):
         self.lua.globals().M = self.lua.execute(self.source)
         self.lua.execute('M.onExtensionLoaded()')
@@ -236,8 +257,9 @@ class ModTest(unittest.TestCase):
     def test_on_then_off_restores_everything(self):
         g = self.start()
         before = g.snapshot()
+        self.set('rocks', True)
         self.set('enabled', True)
-        self.assertGreater(len(self.grow()), 1000)
+        self.assertGreater(len(self.grow()), 500)
         self.assertNotEqual(g.snapshot(), before)
         self.assertIn('es_lush_b_1024', g.shown['desert_sand'])
         self.assertIn('es_moss_b_1024', g.shown['rock_cliff'])
@@ -245,15 +267,79 @@ class ModTest(unittest.TestCase):
         for track in ('asphalt', 'dirt_road', 'dirt_loose'):
             self.assertEqual(g.shown[track], f'/levels/x/{track}.png')
         self.assertEqual(g.terrainField('desert_sand', 'baseColorBaseTexSize'), '512')  # 256 m of 0.5 m squares
-        self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry rock_cliff snow_deep')
+        self.assertEqual(g.coverLayers(), 'BeachSand desert_sand grass_dry snow_deep')
         self.assertEqual(g.byName['dry_bush'].f['baseColorFactor'], '0.6000 0.5000 0.4800 1.0000')
         self.assertEqual(g.byName['street_sign'].f['baseColorFactor'], '1 1 1 1')
         self.assertAlmostEqual(g.sky.cloud, 0.15)
         self.assertIsNone(g.lastState.error)
         self.set('enabled', False)
-        g.frames(50)
+        self.settle()
         self.assertEqual(g.snapshot(), before)
         self.assertEqual(len(g.jungleItemsPlanted()), 0)
+
+    def test_the_heavy_work_is_done_once(self):
+        """0.2 rebuilt the terrain once per material and had two GroundCovers per layer: 1 FPS on the user's PC."""
+        g = self.start()
+        self.set('enabled', True)
+        self.settle()
+        self.assertEqual(g.calls.rebuild, 1)
+        g.coverLayers()
+        self.assertEqual(g.covers, 5)  # four with leafy plants, one with all the flowers
+        flowers = g.byName['endlessSummer_cover_5'].f
+        self.assertEqual(len({flowers[f'layer#{i}'] for i in range(8)}), 4)
+        # all green ground uses the same textures, so the engine keeps one set
+        for key in ('baseColorBaseTex', 'normalBaseTex', 'normalDetailTex'):
+            self.assertEqual(len({g.terrainField(n, key) for n in ('desert_sand', 'grass_dry', 'snow_deep', 'BeachSand')}), 1, key)
+        self.assertEqual(g.shown['rock_cliff'], '/levels/x/rock_cliff.png')
+        self.set('beaches', False)  # switched off and on again within one frame
+        self.settle()
+        self.assertEqual(g.calls.rebuild, 2)
+
+    def test_settings_of_an_older_version_are_dropped(self):
+        g = self.start()
+        g.files['settings/endlessSummer.json'] = self.lua.table_from({'enabled': True, 'grass': 3, 'jungle': 3, 'rocks': True})
+        self.load()
+        g.M.requestState()
+        self.assertEqual((g.lastState.enabled, g.lastState.grass, g.lastState.rocks), (False, 1, False))
+        self.set('grass', 2)
+        self.load()
+        g.M.requestState()
+        self.assertEqual(g.lastState.grass, 2)
+
+    def test_trees_that_do_not_go_get_no_palms(self):
+        g = self.start(water=20)  # under water nothing else grows
+        g.stubborn = True
+        self.set('enabled', True)
+        self.assertEqual(len(self.grow()), 0)
+        self.assertEqual(g.lastState.counts.oldTrees, 0)
+        g.stubborn = False
+        g.byName['theForest']['items'] = self.lua.table()
+
+    def test_slow_frames_are_reported(self):
+        g = self.start()
+        self.lua.execute('local real = os.clock; late = 0; os.clock = function() return real() + late end')
+        self.load()
+        self.set('enabled', True)
+        g.late = 2
+        g.frames(1)
+        self.assertEqual(g.lastState.slowest, None)
+        g.M.requestState()
+        self.assertEqual(g.lastState.slowest.phase, 'ground')
+        self.assertAlmostEqual(g.lastState.slowest.seconds, 2, delta=0.5)
+        g.M.report()
+
+    def test_editor_save_while_the_old_trees_come_back(self):
+        g = self.start()
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.grow()
+        self.set('enabled', False)
+        g.M.onEditorBeforeSaveLevel()
+        g.render()
+        while g.M.onUpdate(0.05) or g.package.loaded['ge/extensions/endlessSummer/jungle'].busy: pass
+        self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
 
     def test_jungle_keeps_clear_of_roads_houses_water_and_cars(self):
         g = self.start(water=-5)
@@ -288,7 +374,7 @@ class ModTest(unittest.TestCase):
         self.grow()
         self.assertEqual(len(list(g.byName['theForest']['items'].keys())), 4)
         self.set('jungle', 0)
-        g.frames(5)
+        self.settle()
         self.assertEqual(len(g.jungleItemsPlanted()), 0)
 
     def test_game_without_the_jungle_map(self):
@@ -296,12 +382,12 @@ class ModTest(unittest.TestCase):
         before = g.snapshot()
         self.set('enabled', True)
         self.grow()
-        g.frames(20)  # the jungle gives up at once, the ground still needs one frame per material
+        g.frames(1)
         self.assertIn('Jungle Rock Island', g.lastState.error)
         self.assertEqual(g.byName['endlessSummer_cover_1'].f['material#0'], 'endlessSummer_grass')
         self.assertIn('es_lush', g.shown['desert_sand'])
         self.set('enabled', False)
-        g.frames(50)
+        self.settle()
         self.assertEqual(g.snapshot(), before)
         g.events = self.lua.table()
 
@@ -328,8 +414,8 @@ class ModTest(unittest.TestCase):
         before = g.snapshot()
         for on in (True, False, True, False):
             self.set('enabled', on)
-            g.frames(2)  # switched off again while the jungle is still being planted
-        g.frames(50)
+            g.frames(14)  # switched off again while the jungle is still being planted
+        self.settle()
         self.assertEqual(g.snapshot(), before)
 
     def test_beach_stays_sandy_only_with_water(self):
@@ -345,11 +431,11 @@ class ModTest(unittest.TestCase):
         g = self.start()
         self.set('enabled', True)
         g.frames(20)
-        updates = g.calls.updateMaterial
+        updates = g.calls.rebuild
         self.set('grass', 3)
         self.set('sky', False)
         g.frames(20)
-        self.assertEqual(g.calls.updateMaterial, updates)
+        self.assertEqual(g.calls.rebuild, updates)
         self.assertAlmostEqual(g.sky.cloud, 0.6)
         self.set('grass', 0)
         self.assertEqual(g.coverLayers(), '')
@@ -383,7 +469,7 @@ class ModTest(unittest.TestCase):
         g.frames(40)
         self.grow()
         self.set('enabled', False)
-        g.frames(50)
+        self.settle()
         self.assertEqual(g.snapshot(), before)
 
     def test_level_end_and_next_level(self):
@@ -407,7 +493,7 @@ class ModTest(unittest.TestCase):
         g.mission = ''
         self.set('enabled', True)
         g.frames(20)
-        self.assertEqual(g.calls.updateMaterial, 0)
+        self.assertEqual(g.calls.rebuild, 0)
 
     def test_textures_have_the_size_their_name_says(self):
         self.start()

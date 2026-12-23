@@ -5,6 +5,6 @@
   "description": "Turn any map into a green jungle: palms, leafy ground and summer sky, even in the desert",
   "css": {"left": "20px", "top": "120px", "width": "260px", "height": "430px"},
   "author": "p98hh2jtgb-lab",
-  "version": "0.2",
+  "version": "0.3",
   "directive": "endlessSummer"
 }

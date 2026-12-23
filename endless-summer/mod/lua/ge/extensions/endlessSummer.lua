@@ -19,17 +19,20 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local MAX_LAYERS = 10         -- terrain layers with ground plants at once
-local PLANTS_PER_FRAME = 8    -- material reloads per frame, so switching does not freeze the game
+local SETTINGS_VERSION = 3    -- settings saved by an older version are not used, they were too heavy
+local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
+local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
+local SETTLE_FRAMES = 10      -- frames without work after the terrain was rebuilt
+local SLOW_FRAME = 0.3        -- seconds, longer frames are reported
 local START_DELAY = 1.5       -- seconds after a level start before the map is changed
 
 local DEFAULTS = {
   enabled = false,
   terrain = true,
-  rocks = true,     -- moss on rocks and cliffs
+  rocks = false,    -- moss on rocks and cliffs
   beaches = true,   -- keep beach sand on maps that have water
-  grass = 2,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
-  jungle = 2,       -- palms and tropical bushes: 0 off, 1 low, 2 medium, 3 high
+  grass = 1,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
+  jungle = 1,       -- palms and tropical bushes: 0 off, 1 low, 2 medium, 3 high
   swapTrees = true, -- the jungle takes the place of the map's own trees
   flowers = true,
   plants = true,
@@ -38,9 +41,9 @@ local DEFAULTS = {
 
 -- Jungle Rock Island uses 600000 elements at radius 80 for its forest floor
 local COVER_LEVELS = {
-  { maxElements = 80000,  radius = 50 },
-  { maxElements = 200000, radius = 65 },
-  { maxElements = 400000, radius = 80 },
+  { maxElements = 50000,  radius = 45 },
+  { maxElements = 110000, radius = 55 },
+  { maxElements = 220000, radius = 70 },
 }
 
 -- The leafy ground of the game's own Jungle Rock Island, read from its files when the mod is switched on.
@@ -66,7 +69,11 @@ local active = {}     -- part name -> key it was applied with
 local saved = {}      -- terrain: list of { id, field, value }
 local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
 local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
-local roadside = nil  -- terrain material name -> true when it lies mostly under roads, worked out once per level
+local survey = nil    -- by terrain material name: { roadside = lies mostly under roads, area = square metres }, once per level
+local settle = 0      -- frames left before other work may start
+local phase = ''      -- what the last frame's work was
+local slowest = nil   -- { seconds, phase } of the slowest frame since the last change
+local lastFrame = nil
 local leafy = nil     -- the ground plants read from Jungle Rock Island
 local plants = {}     -- material id -> { field, value }
 local plantQueue = {} -- { id, field, value }
@@ -74,12 +81,19 @@ local covers = {}     -- names of our GroundCover objects
 local env = {}        -- field -> { before, set }
 local startTimer = nil
 local lastError = nil
-local counts = { terrain = 0, grass = 0, plants = 0, jungle = 0 }
+local counts = { terrain = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
+local clock = os.clockhp or os.clock
 
 -- helpers -------------------------------------------------------------------------------------
 
 local function levelLoaded()
   return (getMissionFilename and getMissionFilename() or '') ~= ''
+end
+
+-- Video memory in use, in the game's own words
+local function videoMemory()
+  local ok, usage = pcall(function() return jsonEncode(Engine.Render.getVRAMUsage()) end)
+  return ok and tostring(usage) or 'unknown'
 end
 
 -- terrain -------------------------------------------------------------------------------------
@@ -118,8 +132,8 @@ end
 
 -- Dirt tracks are often painted with a material that has an innocent name such as "dirt_loose". It gives itself
 -- away by where it lies: compare the area of roads on each material with the area of the material.
-local function findRoadside()
-  local out, area, roads = {}, {}, {}
+local function surveyTerrain()
+  local out, area, roads = { roadside = {}, area = {} }, {}, {}
   local block = core_terrain.getTerrain()
   if not block then return out end
   local box, at = block:getWorldBox(), vec3(0, 0, 0)
@@ -140,21 +154,25 @@ local function findRoadside()
       util.walkRoad(road, 5, function(x, y, half) add(roads, x, y, half * 2 * 5) end)
     end
   end
+  for i, size in pairs(area) do
+    local mat = i >= 0 and i < block:getMaterialCount() and block:getMaterial(i)
+    if mat then out.area[mat:getInternalName() or ''] = size end
+  end
   for i, onRoad in pairs(roads) do
     local mat = i >= 0 and i < block:getMaterialCount() and block:getMaterial(i)
-    if mat and onRoad > 0.3 * (area[i] or 0) then out[mat:getInternalName() or ''] = true end
+    if mat and onRoad > 0.3 * (area[i] or 0) then out.roadside[mat:getInternalName() or ''] = true end
   end
   return out
 end
 
--- Every material painted on the map: { mat, id, name, kind, set, square, slots }
+-- Every material painted on the map, the largest first: { mat, id, name, kind, set, square, area, slots }
 local function terrainLayers()
   local out, seen = {}, {}
   local keepBeaches = settings.beaches and mapHasWater()
-  if not roadside then
-    local ok, found = pcall(findRoadside)
+  if not survey then
+    local ok, found = pcall(surveyTerrain)
     if not ok then log('W', TAG, 'could not look for dirt tracks: ' .. tostring(found)) end
-    roadside = ok and found or {}
+    survey = ok and found or { roadside = {}, area = {} }
   end
   for _, block in ipairs(objectsOf('TerrainBlock')) do
     local set, square = field(block, 'materialTextureSet'), tonumber(field(block, 'squareSize')) or 1
@@ -164,13 +182,18 @@ local function terrainLayers()
       if id and not seen[id] then
         local name = mat:getInternalName() or ''
         local kind = M.classify(name, field(mat, 'groundmodelName'), keepBeaches, settings.rocks)
-        if roadside[name] and not name:lower():find('grass', 1, true) then kind = nil end
-        seen[id] = { mat = mat, id = id, name = name, set = set, square = square, kind = kind, slots = {} }
+        if survey.roadside[name] and not name:lower():find('grass', 1, true) then kind = nil end
+        seen[id] = { mat = mat, id = id, name = name, set = set, square = square, kind = kind,
+          area = survey.area[name] or 0, order = #out, slots = {} }
         out[#out + 1] = seen[id]
       end
       if id then table.insert(seen[id].slots, { block:getId(), i }) end
     end
   end
+  table.sort(out, function(a, b)
+    if a.area ~= b.area then return a.area > b.area end
+    return a.order < b.order
+  end)
   return out
 end
 
@@ -223,6 +246,26 @@ local function paintClassic(layer)
   return true
 end
 
+-- All green ground on a map uses the very same textures. The engine packs and keeps a set for every different
+-- combination, so taking over the maps of the largest green material saves video memory and loading time.
+local SHARED = {}
+for _, group in ipairs({ 'baseColor', 'normal', 'roughness', 'ao', 'height' }) do
+  for _, scale in ipairs({ 'Base', 'Macro', 'Detail' }) do
+    SHARED[#SHARED + 1] = group .. scale .. 'Tex'
+    SHARED[#SHARED + 1] = group .. scale .. 'TexSize'
+  end
+  SHARED[#SHARED + 1] = group .. 'MacroStrength'
+  SHARED[#SHARED + 1] = group .. 'DetailStrength'
+end
+
+local function copyLook(from, layer)
+  for _, name in ipairs(SHARED) do
+    local value = field(from.mat, name)
+    if value ~= '' and value ~= field(layer.mat, name) then setTerrainField(layer, name, value) end
+  end
+  return true
+end
+
 -- setField alone changes nothing on screen: the block copies its materials' textures into its own arrays.
 -- (reloadTerrainMaterials() alone left the old ground on screen when it was tried on Utah.)
 local function readAgain(layers)
@@ -233,12 +276,17 @@ local function readAgain(layers)
   end
 end
 
--- One material per frame, each can take a moment
+-- All materials in one frame. Whatever the number of calls, the next frame builds the textures of the whole
+-- terrain again (0.5 to 3 s) and grows the ground plants anew. One material per frame did that for every
+-- single material: 1 FPS, and the video memory filled up with copies.
 local function updateTerrain()
-  local key, job = next(terrainQueue)
-  terrainQueue[key] = nil
-  local block = scenetree.findObjectById(job[1])
-  if block then block:updateMaterial(job[2], job[3]) end
+  if not next(terrainQueue) then return end
+  local queue = terrainQueue
+  terrainQueue, settle, phase = {}, SETTLE_FRAMES, 'ground'
+  for _, job in pairs(queue) do
+    local block = scenetree.findObjectById(job[1])
+    if block then block:updateMaterial(job[2], job[3]) end
+  end
 end
 
 local terrain = {}
@@ -249,10 +297,20 @@ end
 
 function terrain.apply()
   counts.terrain = 0
+  local first = {} -- texture set -> the largest green material
   for _, layer in ipairs(terrainLayers()) do
     if layer.kind then
-      local paint = layer.set ~= '' and paintPbr or paintClassic
-      if paint(layer) then painted[#painted + 1] = layer end
+      local model = layer.kind == 'lush' and first[layer.set]
+      local done
+      if layer.set == '' then
+        done = paintClassic(layer)
+      elseif model and model.square == layer.square then
+        done = copyLook(model, layer)
+      else
+        done = paintPbr(layer)
+        if done and layer.kind == 'lush' then first[layer.set] = layer end
+      end
+      if done then painted[#painted + 1] = layer end
     end
   end
   counts.terrain = #painted
@@ -312,7 +370,8 @@ local function readLeafy()
   return #out.types > 0 and out or nil
 end
 
-local function growOn(layerName, material, types, amount, tilt)
+-- One GroundCover. types: { layer, uv, p, min, max, clump, radius }, at most 8
+local function growCover(material, types, amount, tilt)
   local level = COVER_LEVELS[settings.grass]
   local name = COVER_PREFIX .. (#covers + 1)
   local old = scenetree.findObject(name)
@@ -327,6 +386,7 @@ local function growOn(layerName, material, types, amount, tilt)
   set('maxElements', 0, math.floor(level.maxElements * amount))
   set('maxBillboardTiltAngle', 0, tilt)
   set('reflectScale', 0, 0)
+  set('useNewPlacementGpu', 0, 0) -- the GPU way can work from an old copy of the terrain
   set('zOffset', 0, -0.02)
   set('seed', 0, 100 + #covers)
   set('windGustLength', 0, 20)
@@ -337,7 +397,7 @@ local function growOn(layerName, material, types, amount, tilt)
   for i, t in ipairs(types) do
     local slot = i - 1
     set('billboardUVs', slot, t.uv)
-    set('layer', slot, layerName)
+    set('layer', slot, t.layer)
     set('probability', slot, t.p)
     set('sizeMin', slot, t.min)
     set('sizeMax', slot, t.max)
@@ -374,25 +434,31 @@ function grass.apply()
   end
 
   local layers = {}
-  for _, kind in ipairs({ 'lush', 'moss' }) do -- ground before rocks, in case there are too many
+  for _, kind in ipairs({ 'lush', 'moss' }) do -- ground before rocks, large before small
     for _, layer in ipairs(terrainLayers()) do
-      if layer.kind == kind and layer.name ~= '' then layers[#layers + 1] = layer end
-    end
-  end
-  for i, layer in ipairs(layers) do
-    if i > MAX_LAYERS then
-      log('W', TAG, 'no ground plants on "' .. layer.name .. '": limit of ' .. MAX_LAYERS .. ' layers')
-    else
-      local amount = layer.kind == 'moss' and 0.5 or 1
-      if leafy then
-        growOn(layer.name, leafy.material, leafy.types, amount, leafy.tilt)
-      else
-        growOn(layer.name, GRASS_MATERIAL, OWN_GRASS, amount, 60)
+      if layer.kind == kind and layer.name ~= '' then
+        if #layers < MAX_LAYERS then layers[#layers + 1] = layer
+        else log('I', TAG, 'no ground plants on "' .. layer.name .. '": limit of ' .. MAX_LAYERS .. ' layers') end
       end
-      if settings.flowers then growOn(layer.name, GRASS_MATERIAL, OWN_FLOWERS, amount * 0.04, 60) end
     end
   end
-  counts.grass = math.min(#layers, MAX_LAYERS)
+  local function on(layer, types, list)
+    for _, t in ipairs(types) do
+      local copy = { layer = layer.name }
+      for k, v in pairs(t) do copy[k] = v end
+      list[#list + 1] = copy
+    end
+    return list
+  end
+  local flowers = {}
+  for _, layer in ipairs(layers) do
+    growCover(leafy and leafy.material or GRASS_MATERIAL, on(layer, leafy and leafy.types or OWN_GRASS, {}),
+      layer.kind == 'moss' and 0.5 or 1, leafy and leafy.tilt or 60)
+    on(layer, OWN_FLOWERS, flowers)
+  end
+  -- one object for all flowers: a plant whose ground does not match is dropped, so the count grows with the layers
+  if settings.flowers and #layers > 0 then growCover(GRASS_MATERIAL, flowers, 0.05 * #layers, 60) end
+  counts.grass = #layers
 end
 
 function grass.revert()
@@ -554,8 +620,8 @@ local function attempt(what, fn, ...)
 end
 
 local function sendState()
-  counts.jungle = jungle.planted
-  local state = { counts = counts, busy = jungle.busy, error = lastError, level = levelLoaded() }
+  counts.jungle, counts.oldTrees = jungle.planted, jungle.taken
+  local state = { counts = counts, slowest = slowest, busy = jungle.busy, error = lastError, level = levelLoaded() }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -563,7 +629,7 @@ end
 -- Brings every part to what the settings ask for. Only parts whose settings changed are touched.
 local function sync()
   if not levelLoaded() then return end
-  lastError = nil
+  lastError, slowest, lastFrame, phase = nil, nil, clock(), 'switching'
   for _, p in ipairs(PARTS) do
     local want = settings.enabled and p.part.key() or nil
     if active[p.name] ~= want then
@@ -576,8 +642,9 @@ local function sync()
       end
     end
   end
-  log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials',
-    settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants))
+  attempt('terrain', updateTerrain)
+  log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials, video memory %s',
+    settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants, videoMemory()))
 end
 
 -- `leaving`: the level or the extension goes away, so values go back at once and nothing is reloaded.
@@ -587,6 +654,7 @@ local function revertAll(leaving)
     if active[p.name] then attempt(p.name .. ' off', p.part.revert, leaving) end
     active[p.name] = nil
   end
+  if leaving then jungle.stop(true) end -- it may still be putting the old trees back
   startTimer = nil
 end
 
@@ -594,6 +662,8 @@ local function clampLevel(value) return math.max(0, math.min(#COVER_LEVELS, math
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
+  if file.version ~= SETTINGS_VERSION then file = {} end
+  settings.version = SETTINGS_VERSION
   for key, default in pairs(DEFAULTS) do
     local value = file[key]
     if type(value) ~= type(default) then value = default end
@@ -633,11 +703,13 @@ function M.report()
   for _, layer in ipairs(terrainLayers()) do
     local set = layer.set ~= '' and scenetree.findObject(layer.set)
     log('I', TAG, string.format('terrain "%s" groundmodel "%s" -> %s%s, set "%s" base %s macro %s detail %s, now %s', layer.name,
-      field(layer.mat, 'groundmodelName'), layer.kind or 'unchanged', roadside[layer.name] and ' (under roads)' or '', layer.set,
+      field(layer.mat, 'groundmodelName'), layer.kind or 'unchanged', survey.roadside[layer.name] and ' (under roads)' or '', layer.set,
       set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
-  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted)
+  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken)
+  log('I', TAG, 'slowest frame: ' .. (slowest and string.format('%.2f s, %s', slowest.seconds, slowest.phase) or 'none over ' .. SLOW_FRAME .. ' s'))
+  log('I', TAG, 'video memory: ' .. videoMemory())
   log('I', TAG, 'last error: ' .. tostring(lastError))
 end
 
@@ -649,17 +721,37 @@ local function scheduleStart()
   if settings.enabled and not next(active) then startTimer = START_DELAY end
 end
 
+-- Notes how long the frame took that followed our own work
+local function watchFrame()
+  local now = clock()
+  local took = lastFrame and now - lastFrame or 0
+  lastFrame = now
+  if phase ~= '' and took > SLOW_FRAME then
+    log('W', TAG, string.format('slow frame: %.2f s, %s', took, phase))
+    if not slowest or took > slowest.seconds then slowest = { seconds = took, phase = phase } end
+  end
+  phase = ''
+end
+
+-- One kind of work per frame: the ground settles first, then the tinted plants, then the jungle
 function M.onUpdate(dtReal)
-  if #plantQueue > 0 then attempt('plants', flushPlants, PLANTS_PER_FRAME) end
-  if next(terrainQueue) and not attempt('terrain', updateTerrain) then sendState() end
-  local done, err = jungle.update()
-  if done then
-    if err then
-      lastError = 'jungle: ' .. err
-      log('E', TAG, lastError)
+  watchFrame()
+  if settle > 0 then
+    settle, phase = settle - 1, 'ground'
+  elseif #plantQueue > 0 then
+    phase = 'plants'
+    attempt('plants', flushPlants, PLANTS_PER_FRAME)
+  elseif jungle.busy then
+    phase = 'jungle'
+    local done, err = jungle.update()
+    if done then
+      if err then
+        lastError = 'jungle: ' .. err
+        log('E', TAG, lastError)
+      end
+      log('I', TAG, string.format('jungle: %d plants, %d old trees taken out, video memory %s', jungle.planted, jungle.taken, videoMemory()))
+      sendState()
     end
-    log('I', TAG, 'jungle: ' .. jungle.planted .. ' plants')
-    sendState()
   end
   if startTimer then
     startTimer = startTimer - dtReal
@@ -679,13 +771,14 @@ end
 M.onClientStartMission = scheduleStart
 function M.onClientEndMission()
   revertAll(true)
-  roadside, leafy = nil, nil -- the level's materials go with it
+  survey, leafy = nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
 end
 function M.onExtensionUnloaded()
   revertAll(false)
   flushPlants(math.huge)
-  while next(terrainQueue) do updateTerrain() end
+  updateTerrain()
+  while jungle.busy do jungle.update() end
 end
 
 -- Lua reload (Ctrl+L): the originals would be lost with this module, so they go back first

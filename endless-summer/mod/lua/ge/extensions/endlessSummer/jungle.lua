@@ -10,13 +10,14 @@ local util = require('ge/extensions/endlessSummer/util')
 local hasAny, objectsOf = util.hasAny, util.objectsOf
 local floor, sqrt, sin = math.floor, math.sqrt, math.sin
 
-local M = { planted = 0, busy = false }
+local M = { planted = 0, taken = 0, busy = false }
 
 local TAG = 'endlessSummer'
 local SHAPES = '/levels/jungle_rock_island/art/shapes/trees/'
 local FOREST_PREFIX = 'endlessSummer_jungle_'
 local ITEM_PREFIX = 'endlessSummer_item_'
 local FRAME_BUDGET = 0.005   -- seconds of work per frame
+local BATCH = 400            -- plants put into or taken out of a forest per frame
 local TILE = 256             -- metres, one Forest each: changing a small Forest is cheap
 local MASK = 4               -- metres, cell size of the "no plants here" map
 local SPACING = 5            -- metres, at most one plant per cell of this size
@@ -26,31 +27,27 @@ local MAX_SLOPE = 0.75       -- height change per metre
 
 -- step: metres between planting spots. max: most spots on a map, so that huge maps get a wider step.
 local LEVELS = {
-  { step = 20, max = 12000 },
-  { step = 14, max = 25000 },
-  { step = 10, max = 45000 },
+  { step = 22, max = 8000 },
+  { step = 16, max = 16000 },
+  { step = 12, max = 28000 },
 }
 
 local PALM_WIND = { radius = 0.5, windScale = 0.5, trunkBendScale = 0.05, branchAmp = 0.1, detailAmp = 1.5, detailFreq = 0.2 }
 local BUSH_WIND = { radius = 0.5, windScale = 0.4, trunkBendScale = 0.02, branchAmp = 0.05, detailAmp = 0.5, detailFreq = 1 }
 
--- share: how often a plant is picked within its group
+-- share: how often a plant is picked within its group. Few shapes, because each brings its own textures.
+-- palm_short is left out: two of its leaf materials are missing in the game.
 local PLANTS = {
   tree = {
-    { shape = 'trees_palm/palm_tall', share = 0.24 },
-    { shape = 'trees_palm/palm_medium', share = 0.32 },
-    { shape = 'trees_palm/palm_short', share = 0.20 },
-    { shape = 'trees_palm/palm_small', share = 0.18 },
-    { shape = 'trees_palm/palm_bend', share = 0.06 },
+    { shape = 'trees_palm/palm_tall', share = 0.30 },
+    { shape = 'trees_palm/palm_medium', share = 0.38 },
+    { shape = 'trees_palm/palm_small', share = 0.32 },
     solid = true, wind = PALM_WIND,
   },
   bush = {
-    { shape = 'tropical_wide_leaves/tropical_plant_02_a', share = 0.26 },
-    { shape = 'tropical_wide_leaves/tropical_plant_03_a', share = 0.22 },
-    { shape = 'tropical_wide_leaves/tropical_plant_01_b', share = 0.18 },
-    { shape = 'bush_tropical_1/tro_bush_small', share = 0.18 },
-    { shape = 'tropical_wide_leaves/tropical_plant_01_a', share = 0.08 },
-    { shape = 'tropical_wide_leaves/tropical_plant_03_c', share = 0.08 },
+    { shape = 'tropical_wide_leaves/tropical_plant_02_a', share = 0.4 },
+    { shape = 'tropical_wide_leaves/tropical_plant_03_a', share = 0.3 },
+    { shape = 'tropical_wide_leaves/tropical_plant_01_b', share = 0.3 },
     solid = false, wind = BUSH_WIND,
   },
 }
@@ -58,13 +55,25 @@ local PLANTS = {
 local job = nil              -- the running coroutine
 local frameStart = 0
 local swapped = {}           -- the map's own plants we took out: { forest = id, item }
-local forests = 0            -- how many of our Forest objects are in use
+local made = {}              -- the items in each of our Forests, made[n] = list
+local hurry = false          -- no pauses: the level or the Lua state goes away
 local materialsLoaded = false
 
 local clock = os.clockhp or os.clock
 
 local function pace()
-  if clock() - frameStart > FRAME_BUDGET then coroutine.yield() end
+  if not hurry and clock() - frameStart > FRAME_BUDGET then coroutine.yield() end
+end
+
+-- Called for every item changed in a forest. The engine goes through all items of a shape again in each
+-- frame that changes one, so the changes come in batches.
+local changes = 0
+local function changed()
+  changes = changes + 1
+  if changes >= BATCH then
+    changes = 0
+    if not hurry then coroutine.yield() end
+  end
 end
 
 -- Its own random numbers, so the same map always gets the same jungle
@@ -77,14 +86,16 @@ end
 local function key(x, y, size) return floor(x / size) * 65536 + floor(y / size) end
 
 -- What replaces a plant of the map's own forest: 'tree', 'bush', or nil to leave the item alone.
-local KEEP = { 'jungle_rock_island', 'palm', 'tropical', 'vine', 'grass', 'dead', 'stump', 'fallen', 'log', 'branch', 'rock' }
+local KEEP = { 'palm', 'tropical', 'vine', 'grass', 'dead', 'stump', 'fallen', 'log', 'branch', 'rock' }
 local BUSH = { 'bush', 'shrub', 'sage', 'fern', 'cactus', 'yucca' }
 local TREE = { 'tree', 'pine', 'spruce', 'conifer', 'juniper' }
 function M.replacement(shapeFile)
   local path = shapeFile:lower():gsub('street', '')
+  if path:find('jungle_rock_island', 1, true) then return nil end
+  path = path:gsub('^/?levels/[^/]+/', '') -- the name of the map says nothing about the plant
   if hasAny(path, KEEP) then return nil end
   if hasAny(path:match('[^/]*$'), BUSH) then return 'bush' end
-  return hasAny(path:gsub('^/?levels/[^/]+/', ''), TREE) and 'tree' or nil
+  return hasAny(path, TREE) and 'tree' or nil
 end
 
 local function loadMaterials()
@@ -119,6 +130,11 @@ local function pick(group)
     if r <= 0 then return plant end
   end
   return group[1]
+end
+
+-- The world editor asks for this after it has changed a forest
+local function redraw()
+  pcall(function() worldEditorCppApi.rebuildForestManagerInstanceData() end)
 end
 
 -- Everything that must stay free: roads, rivers, vehicles, spawn points.
@@ -178,25 +194,40 @@ end
 
 -- Takes the map's own trees and bushes out of its forests. Returns what stood where, by tile.
 local function takeOldPlants(limit)
-  local found, groups = {}, {}
+  local tiles, taken = {}, {}
+  local groups = {}
   for _, forest in ipairs(objectsOf('Forest')) do
     if not (forest:getName() or ''):find(FOREST_PREFIX, 1, true) then
-      for _, item in ipairs(forest:getData():getItems()) do
+      local id, data, found = forest:getId(), forest:getData(), {}
+      local items = data:getItems()
+      for _, item in ipairs(items) do
         local shape = tostring(item:getData():getShapeFile())
         if groups[shape] == nil then groups[shape] = M.replacement(shape) or false end
         if groups[shape] then
           local p = item:getPosition()
-          found[#found + 1] = { forest = forest:getId(), item = item, group = groups[shape], x = p.x, y = p.y, z = p.z }
+          found[#found + 1] = { forest = id, item = item, group = groups[shape], x = p.x, y = p.y, z = p.z }
         end
         pace()
       end
+      for _, f in ipairs(found) do
+        data:removeItem(f.item)
+        swapped[#swapped + 1] = f
+        M.taken = M.taken + 1
+        changed()
+      end
+      -- if trees are still there, no palm is planted into them
+      local left = #data:getItems() - (#items - #found)
+      if left > 0 then
+        log('W', TAG, left .. ' of ' .. #found .. ' old trees could not be taken out')
+        M.taken = M.taken - left
+      else
+        for _, f in ipairs(found) do taken[#taken + 1] = f end
+      end
     end
   end
-  -- all in one frame: every frame that changes a big forest is slow, however little it changes
-  local keep, tiles = math.min(1, limit / math.max(1, #found)), {}
-  for _, f in ipairs(found) do
-    scenetree.findObjectById(f.forest):getData():removeItem(f.item)
-    swapped[#swapped + 1] = f
+  redraw()
+  local keep = math.min(1, limit / math.max(1, #taken))
+  for _, f in ipairs(taken) do
     if random() < keep then
       local k = key(f.x, f.y, TILE)
       tiles[k] = tiles[k] or {}
@@ -299,8 +330,9 @@ local function grow(opts)
     end
 
     if #spots > 0 then
-      forests = forests + 1
-      local data = ourForest(forests):getData()
+      local items = {}
+      made[#made + 1] = items
+      local data = ourForest(#made):getData()
       for _, s in ipairs(spots) do
         local group = PLANTS[s[4]]
         local plant = pick(group)
@@ -308,7 +340,7 @@ local function grow(opts)
         matrix:setFromEuler(turn)
         at:set(s[1], s[2], s[3] - 0.15)
         matrix:setPosition(at)
-        data:createNewItem(itemType(plant, group), matrix, 0.8 + random() * 0.45)
+        items[#items + 1] = data:createNewItem(itemType(plant, group), matrix, 0.8 + random() * 0.45)
         M.planted = M.planted + 1
         if not loadedShapes[plant.shape] then
           loadedShapes[plant.shape] = true
@@ -321,9 +353,41 @@ local function grow(opts)
   be:reloadCollision() -- only now can a car hit the new trunks
 end
 
+-- Removes the jungle and puts the map's own plants back. It can be broken off and called again at any time.
+-- The emptied Forests stay and are used again: deleting one whose trunks still collide can hang the game.
+local function undo()
+  if #made == 0 and #swapped == 0 then return end
+  while #made > 0 do
+    local items = made[#made]
+    local forest = scenetree.findObject(FOREST_PREFIX .. #made)
+    local data = forest and forest:getData()
+    while #items > 0 do
+      local item = table.remove(items)
+      if data then data:removeItem(item) end
+      changed()
+    end
+    made[#made] = nil
+  end
+  while #swapped > 0 do
+    local s = table.remove(swapped)
+    local forest = scenetree.findObjectById(s.forest)
+    if forest then forest:getData():addItem(s.item) end
+    changed()
+  end
+  redraw()
+  if not hurry then be:reloadCollision() end
+end
+
+local function run(work)
+  M.planted, M.taken, M.busy = 0, 0, true
+  job = coroutine.create(work)
+end
+
 function M.start(opts)
-  M.planted, M.busy = 0, true
-  job = coroutine.create(function() grow(opts) end)
+  run(function()
+    undo() -- what an earlier jungle left
+    grow(opts)
+  end)
 end
 
 -- Runs a slice of the work. Returns true when it has just ended, and the error if it failed.
@@ -336,22 +400,15 @@ function M.update()
   return true, not ok and tostring(err) or nil
 end
 
--- Removes the jungle and puts the map's own plants back. `leaving`: the level or the Lua state goes away.
-function M.stop(leaving)
-  job, M.busy, M.planted = nil, false, 0
-  -- The emptied Forests stay and are used again: deleting one whose trunks still collide can hang the game.
-  for n = 1, forests do
-    local forest = scenetree.findObject(FOREST_PREFIX .. n)
-    local data = forest and forest:getData()
-    for _, item in ipairs(data and data:getItems() or {}) do data:removeItem(item) end
+-- Takes the jungle away, over the next frames. `now`: at once, because the level or the Lua state goes away.
+function M.stop(now)
+  run(undo)
+  if now then
+    hurry = true
+    local _, err = M.update()
+    hurry = false
+    if err then error(err) end
   end
-  for _, s in ipairs(swapped) do
-    local forest = scenetree.findObjectById(s.forest)
-    if forest then forest:getData():addItem(s.item) end
-  end
-  local changed = forests > 0 or #swapped > 0
-  forests, swapped = 0, {}
-  if changed and not leaving then be:reloadCollision() end
 end
 
 function M.onLevelEnd() materialsLoaded = false end
