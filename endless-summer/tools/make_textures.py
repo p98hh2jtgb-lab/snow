@@ -11,7 +11,7 @@ from scipy.ndimage import gaussian_filter
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessSummer'
-TERRAIN, GRASS = ART / 'terrain', ART / 'grass'
+TERRAIN, GRASS, TRACKS = ART / 'terrain', ART / 'grass', ART / 'tracks'
 N = 1024
 rng = np.random.default_rng(7)
 random.seed(7)
@@ -138,6 +138,25 @@ def grass():
     mask.save(GRASS / 'es_grass_o.data.png', optimize=True)
 
 
+def tracks():
+    """One tyre track, seen from above: across is the width of the tyre, down is 1.2 m of the way. Tileable downwards."""
+    w, h = 256, 1024
+    x = np.linspace(-1, 1, w)[None, :]
+    y = np.arange(h)[:, None] / h
+    grain = gaussian_filter(rng.standard_normal((h, w)), 2.2, mode='wrap')
+    clods = gaussian_filter(rng.standard_normal((h, w)), 9, mode='wrap')
+    grain, clods = grain / grain.std(), clods / clods.std()
+    chevron = np.cos(math.tau * (14 * y + 1.1 * np.abs(x)))  # 14 rows of tread blocks
+    lugs = np.clip(chevron * 3 + 0.4 + 0.5 * grain, 0, 1) * (np.abs(np.abs(x) - 0.42) < 0.34)
+    edge = np.clip((0.94 - np.abs(x) + 0.05 * clods) / 0.22, 0, 1)
+    alpha = edge * np.clip(0.52 + 0.33 * lugs + 0.10 * clods + 0.05 * grain, 0, 0.95)
+    soil, straw = np.array((58, 46, 28), float), np.array((96, 92, 48), float)
+    mix = np.clip(0.42 - 0.35 * lugs + 0.16 * clods + 0.1 * grain, 0, 1)[..., None]
+    colour = soil * (1 - mix) + straw * mix
+    Image.fromarray(np.clip(colour, 0, 255).astype(np.uint8), 'RGB').save(TRACKS / 'es_tracks_b.color.png', optimize=True)
+    Image.fromarray((alpha * 255).astype(np.uint8), 'L').save(TRACKS / 'es_tracks_o.data.png', optimize=True)
+
+
 def icon():
     img = Image.new('RGB', (500, 240), (112, 178, 222))
     d = ImageDraw.Draw(img)
@@ -150,6 +169,8 @@ def icon():
 if __name__ == '__main__':
     TERRAIN.mkdir(parents=True, exist_ok=True)
     GRASS.mkdir(parents=True, exist_ok=True)
+    TRACKS.mkdir(parents=True, exist_ok=True)
     terrain()
     grass()
+    tracks()
     icon()

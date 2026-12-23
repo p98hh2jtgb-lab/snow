@@ -4,15 +4,21 @@ BeamNG.drive mod that turns any map into a green summer jungle, deserts and snow
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island. They are used by path, not copied into the mod.
 
-**Status: 0.4, not tried in the game yet** (only against the fake engine in `tests/`). In the game on Utah, the green ground alone ran at the normal 90 to 120 FPS. As soon as palms and ground plants came it fell to 1 FPS, and it stayed at 14 FPS after switching off, with the time spent waiting for the graphics card. The cause is not proven. The main suspect is that every 256 m of the map had its own Forest object (64 and more), which stayed behind empty. 0.4 uses a single one.
+**Status: 0.5, not tried in the game yet** (only against the fake engine in `tests/`). 0.4 was tried in the game on a Utah-like map with an 8 GB card, everything on High: 107 FPS before, 84 to 98 FPS with the jungle.
 
-0.4 also switches its parts on one after the other and measures the frame rate after each. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). The numbers are under the main button of the panel, so one screenshot of it shows which part is slow.
+New in 0.5:
+
+- **Old trees:** in 0.4 many of the map's conifers stayed between the palms. Why is not proven. 0.5 knows more tree names, takes everything that moves in the wind, takes trees that are single objects instead of forest items, and checks afterwards what is still there. Tall things it did not recognise are listed in the panel after **Still standing**.
+- **No dust on grass:** the green ground gets the game's own `GRASS` ground model, so the tyres throw up bits of grass and have the grip of grass. Dirt tracks, sand beaches and roads keep theirs.
+- **Tyre tracks on grass:** the rear wheels of the player's car leave tracks on the green ground. They stay until the mod is switched off or the map ends. After about 8 km the oldest go.
+
+The parts come on one after the other and the frame rate is measured after each. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). The numbers are under the main button of the panel.
 
 ## Install
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.4**.
+3. Press **Summer is OFF** to switch it on. The parts come one by one, about 2 seconds each. The panel must say **Endless Summer 0.5**.
 
 A key can be bound under Options > Controls > Gameplay.
 
@@ -22,7 +28,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 
 ## Known limits
 
-- Only the look changes. Sand still drives like sand.
+- Tyre tracks show only on the green terrain, not on roads, bridges or static meshes, and only for the car you drive.
 - Plants can poke through a dirt track that lies on the same ground material as the land around it.
 - Low plants grow only on the map's terrain, not on static meshes such as Utah's cliffs.
 - Low plants grow on the four largest green materials of a map.
@@ -30,7 +36,7 @@ If the frame rate drops, set **Ground plants** to Low first, then **Palms and ju
 
 ## If something looks wrong
 
-The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. The frame rates after each part are below it. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
+The line under the main button says how many ground materials turned green, how many carry leafy plants, how many palms and bushes stand and how many old trees were taken out. If old trees are left, the names after **Still standing** say which. The frame rates after each part are below it. For more, run `extensions.endlessSummer.report()` in the console (GE Lua). It writes how each ground material was treated and the video memory in use to `beamng.log`.
 
 ## Development
 

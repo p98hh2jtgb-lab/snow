@@ -33,6 +33,8 @@ function O:flush() end
 function O:reload() calls.materialReload = calls.materialReload + 1 end
 function O:postApply() end
 function O:addObject() end
+function O:setHidden(v) self.f.hidden = v and '1' or '' end
+function O:isHidden() return self.f.hidden == '1' end
 function O:getPosition() return self.pos end
 function O:getWorldBox() return self.box end
 -- terrain: 1024 m square, the materials lie in 128 m stripes along x
@@ -46,6 +48,12 @@ function O:updateMaterial(i, name)
   told[name] = true
 end
 -- roads and forests
+function O:insertNodeNoRegen(p, width, at)
+  assert(at == -1 and self.name and self.f.material == 'endlessSummer_tracks')
+  self.edges, self.half = self.edges or {}, width / 2
+  self.edges[#self.edges + 1] = vec3(p.x, p.y, p.z)
+end
+function O:regenerate() self.shown = #self.edges end
 function O:getEdgeCount() return #self.edges end
 function O:getMiddleEdgePosition(i) return self.edges[i + 1] end
 function O:getLeftEdgePosition(i) local e = self.edges[i + 1] return vec3(e.x + self.half, e.y, 0) end
@@ -55,14 +63,16 @@ function O:createNewItem(data, m, scale)
   assert(data.class == 'TSForestItemData' and data.f.shapeFile:find('%.dae$'))
   local item = { data = data, pos = vec3(m.p.x, m.p.y, m.p.z), scale = scale,
     getPosition = function(i) return i.pos end,
-    getData = function(i) return { getShapeFile = function() return i.data.f.shapeFile end } end }
+    getObjBox = function(i) return { minExtents = vec3(0, 0, 0), maxExtents = vec3(1, 1, i.data.high or 6) } end,
+    getData = function(i) return { getShapeFile = function() return i.data.f.shapeFile end,
+      getName = function() return i.data.name end, getField = function(_, k) return i.data.f[k] or '' end } end }
   self:addItem(item)
   return item
 end
 function O:addItem(item) assert(not self.items[item]) self.items[item] = item end
 function O:removeItem(item)
   assert(self.items[item], 'item is not in this forest')
-  if not stubborn then self.items[item] = nil end
+  if not stubborn and not item.stuck then self.items[item] = nil end
 end
 
 local V = {}
@@ -74,7 +84,33 @@ function castRayStatic(from, dir, dist) -- one building at x 0..20, y 0..20
   local roof = from.x >= 0 and from.x < 20 and from.y >= 0 and from.y < 20 and 8 or 0
   return dist - roof
 end
-be = { reloadCollision = function() calls.collision = calls.collision + 1 end }
+-- The tyres feel the ground of the last reload, and the player's car has four wheels of 0.35 m radius
+be = { reloadCollision = function()
+  calls.collision = calls.collision + 1
+  grip = {}
+  for i, m in ipairs(byName.theTerrain.mats) do grip[m.f.internalName] = m.f.groundmodelName end
+end, getPlayerVehicle = function() return car end }
+function newCar(x, y)
+  car = { x = x, y = y, z = 10, high = 0 }
+  local nodes = { [0] = { -0.9, 1.3 }, { -0.7, 1.3 }, { 0.9, 1.3 }, { 0.7, 1.3 }, { -0.9, -1.3 }, { -0.7, -1.3 }, { 0.9, -1.3 }, { 0.7, -1.3 } }
+  function car:getId() return 77777 end
+  function car:getJBeamFilename() return 'pigeon' end
+  function car:getPosition() return vec3(self.x, self.y, self.z + self.high) end
+  function car:getDirectionVector() return vec3(0, 1, 0) end
+  function car:getDirectionVectorUp() return vec3(0, 0, 1) end
+  function car:getWheelCount() return 4 end
+  function car:getWheelAxisNodes(i) return { i * 2, i * 2 + 1 } end
+  function car:getNodePosition(n) return vec3(nodes[n][1], nodes[n][2], 0.35) end
+end
+function drive(dx, dy, n) for _ = 1, n do car.x, car.y = car.x + dx, car.y + dy frames(1) end end
+function tracks()
+  local out = {}
+  for id = 1, nextId do
+    local o = objects[id]
+    if o and o.f.material == 'endlessSummer_tracks' then assert(o.shown == #o.edges) out[#out + 1] = o end
+  end
+  return out
+end
 Sim = { getDataBlockSet = function() return { addObject = function() end } end }
 core_terrain = { getTerrain = function() return byName.theTerrain end }
 core_camera = { getPosition = function() return vec3(0, 0, 0) end }
@@ -101,6 +137,7 @@ scenetree = {
   end,
 }
 function loadJsonMaterialsFile(path)
+  if path:find('endlessSummer/tracks') then createObject('Material', 'endlessSummer_tracks', { version = '1.5' }) end
   if path:find('endlessSummer/grass') then createObject('Material', 'endlessSummer_grass', { version = '1.5' }) end
   if path:find('jungle_rock_island/art/shapes/groundcover') then createObject('Material', 'plants_grasses_v2', { version = '1.5' }) end
 end
@@ -140,6 +177,7 @@ function level(size, water)
   for i, line in ipairs({ { 448, -512, 448, 512, 30 }, { -450, -512, -450, 512, 4 } }) do
     local road = createObject('DecalRoad', 'track' .. i, { drivability = '1' })
     road.edges, road.half = { vec3(line[1], line[2], 0), vec3(line[3], line[4], 0) }, line[5]
+    road.box = { minExtents = vec3(line[1] - line[5], line[2], 0), maxExtents = vec3(line[3] + line[5], line[4], 0) }
   end
   local forest = createObject('Forest', 'theForest')
   for i, shape in ipairs({ 'trees/trees_conifer/tree_pine_a', 'trees/Juniper/dry_bush_01', 'rocks/utah_rock_1', 'objects/streetlight' }) do
@@ -328,7 +366,7 @@ class ModTest(unittest.TestCase):
         g = self.start()
         self.set('enabled', True)
         self.settle()
-        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes')])
+        self.assertEqual(self.steps(), [(x, False) for x in ('Before', 'Green ground', 'Sky', 'Ground plants', 'Old trees out', 'Palms', 'Green bushes', 'Tyre tracks')])
         self.assertEqual((g.lastState.steps[1].fps, g.lastState.steps[1].wait), (50, 61))
         self.assertEqual(g.lastState.version, json.loads((MOD / 'ui/modules/apps/EndlessSummer/app.json').read_text())['version'])
         self.assertEqual(g.ownForests, 1)
@@ -344,7 +382,7 @@ class ModTest(unittest.TestCase):
         self.lua.execute('function frameTime() return #jungleItemsPlanted() > 100 and 1 or 0.01 end')
         self.set('enabled', True)
         self.assertEqual(self.grow(), [])
-        self.assertEqual(self.steps()[-4:], [('Old trees out', False), ('Palms', True), ('Without it', False), ('Green bushes', False)])
+        self.assertEqual(self.steps()[-5:-1], [('Old trees out', False), ('Palms', True), ('Without it', False), ('Green bushes', False)])
         self.assertFalse(g.lastState.needsReload)
         self.assertEqual(len(list(g.byName['theForest']['items'].keys())), forest_before)  # no bare map
         self.assertIn('es_lush', g.shown['desert_sand'])
@@ -424,6 +462,131 @@ class ModTest(unittest.TestCase):
         self.set('jungle', 0)
         self.settle()
         self.assertEqual(len(g.jungleItemsPlanted()), 0)
+
+    def shapes(self, **shapes):
+        """Adds things to the map: name = (path, fields, height, how many)"""
+        for name, (path, fields, height, count) in shapes.items():
+            data = self.g.createObject('TSForestItemData', name, self.lua.table_from({'shapeFile': path, **fields}))
+            data.high = height
+            for i in range(count):
+                self.lua.globals().spot = self.lua.eval('function(x, y) return { p = vec3(x, y, 10) } end')(-480 + i * 12, 340 + height)
+                item = self.g.byName['theForest'].createNewItem(self.g.byName['theForest'], data, self.g.spot, 1)
+
+    def standing(self):
+        return sorted({i.data.name for i in self.g.byName['theForest']['items'].values()})
+
+    def test_every_kind_of_old_tree_goes(self):
+        g = self.start()
+        wind = {'trunkBendScale': '0.04', 'branchAmp': '0.1'}
+        self.shapes(fir=('/levels/Utah/art/shapes/vegetation/fir_large_a.dae', {}, 24, 3),
+                    douglas_a=('/assets/meshes/foliage/big_a.dae', {}, 20, 3),
+                    noname=('/assets/meshes/foliage/large_07.dae', wind, 20, 3),
+                    lowplant=('/assets/meshes/foliage/large_08.dae', wind, 1, 3),
+                    lodgepole=('/levels/x/art/shapes/veg/lodgepole_1.dae', {}, 18, 3),
+                    dead=('/levels/x/art/shapes/trees/trees_dead/dead_tree_2.dae', {}, 9, 3),
+                    fence=('/levels/x/art/shapes/trees/fence_a.dae', {}, 2, 3),
+                    firewatch=('/levels/x/art/shapes/bld/firewatch.dae', {}, 15, 3),
+                    palm=('/levels/x/art/shapes/trees/palm_9.dae', wind, 15, 3))
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.grow()
+        self.assertEqual(self.standing(), ['fence', 'firewatch', 'objects/streetlight', 'palm', 'rocks/utah_rock_1'])
+        self.assertEqual([(t.name, t.count) for t in g.lastState.left.values()], [('firewatch', 3)])
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
+
+    def test_a_tree_that_stays_is_not_doubled(self):
+        g = self.start()
+        self.shapes(fir=('/levels/Utah/art/shapes/trees/fir.dae', {}, 24, 5))
+        for i in list(g.byName['theForest']['items'].values()):
+            if i.data.name == 'fir' and i.pos.x < -460: i.stuck = True
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.grow()
+        self.assertEqual((g.lastState.counts.oldTrees, g.lastState.left[1].name, g.lastState.left[1].count), (5, 'stuck', 2))
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
+
+    def test_trees_that_are_single_objects_are_hidden(self):
+        g = self.start()
+        for name, shape, wide in (('a', 'trees/pine_a', 6), ('b', 'trees/treeline', 300), ('c', 'buildings/barn', 9)):
+            o = g.createObject('TSStatic', name, self.lua.table_from({'shapeName': f'/levels/x/art/shapes/{shape}.dae', 'collisionType': 'Collision Mesh'}))
+            o.pos = g.vec3(-300, 0, 10)
+            o.box = self.lua.table_from({'minExtents': g.vec3(-300, 0, 10), 'maxExtents': g.vec3(-300 + wide, 6, 30)})
+        before = g.snapshot()
+        self.set('enabled', True)
+        self.grow()
+        f = lambda n: (g.byName[n].f['hidden'], g.byName[n].f['collisionType'])
+        self.assertEqual((f('a'), f('b')[1], f('c')[1]), (('1', 'None'), 'Collision Mesh', 'Collision Mesh'))
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(g.snapshot(), before)
+
+    def test_green_ground_feels_like_grass(self):
+        g = self.start()
+        g.be.reloadCollision()
+        before = dict(g.grip)
+        self.set('jungle', 0)  # the palms make the physics look again as well
+        self.set('enabled', True)
+        self.settle()
+        grip = dict(g.grip)
+        for name in ('desert_sand', 'grass_dry', 'snow_deep', 'BeachSand'):
+            self.assertEqual(grip[name], 'GRASS')
+        for name in ('dirt_loose', 'dirt_road', 'asphalt', 'rock_cliff'):  # the tracks stay dusty
+            self.assertEqual(grip[name], before[name])
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual(dict(g.grip), before)
+
+    def test_tyres_leave_tracks_on_green_ground_only(self):
+        g = self.start()
+        g.newCar(-500, 0)
+        self.set('enabled', True)
+        self.settle()
+        self.assertEqual(len(g.tracks()), 0)  # a parked car draws nothing
+        g.drive(0, 0.5, 120)  # 60 m over the green sand
+        roads = list(g.tracks().values())
+        self.assertEqual(len(roads), 6)  # two wheels, three pieces each
+        xs = {round(p.x, 2) for r in roads for p in r.edges.values()}
+        self.assertEqual(xs, {-500.8, -499.2})
+        self.assertTrue(all(p.y < 58.8 for r in roads for p in r.edges.values()))
+        ys = sorted(p.y for r in roads if r.edges[1].x < -500 for p in r.edges.values())
+        self.assertGreater(ys[-1] - ys[0], 55)
+        points = lambda: sum(len(r.edges) for r in g.tracks().values())
+        n = points()
+        g.car.high = 3  # a jump
+        g.drive(0, 0.5, 40)
+        self.assertEqual(points(), n)
+        g.car.high = 0
+        g.drive(0.5, 0, 160)  # across the dirt track at x = -450 to x = -420
+        xs = [p.x for r in g.tracks().values() for p in r.edges.values()]
+        self.assertGreater(max(xs), -425)
+        self.assertFalse([x for x in xs if abs(x + 450) < 4])
+        g.car.x = -200  # asphalt
+        n = len(g.tracks())
+        g.drive(0, 0.5, 60)
+        self.assertEqual(len(g.tracks()), n)
+        self.set('tracks', False)
+        self.assertEqual(len(g.tracks()), 0)
+
+    def test_the_oldest_tracks_go(self):
+        g = self.start()
+        g.newCar(-500, -400)
+        self.set('jungle', 0)
+        self.set('enabled', True)
+        self.settle()
+        for i in range(8):
+            g.drive(0, 1.6 if i % 2 == 0 else -1.6, 460)
+            g.drive(1.6, 0, 3)
+        first = min(p.x for r in g.tracks().values() for p in r.edges.values())
+        for i in range(16):
+            g.drive(0, 1.6 if i % 2 == 0 else -1.6, 460)
+        self.assertEqual(len(g.tracks()), 600)
+        self.assertGreater(min(p.x for r in g.tracks().values() for p in r.edges.values()), first)
+        g.M.onClientEndMission()
+        self.assertEqual(len(g.tracks()), 0)
 
     def test_game_without_the_jungle_map(self):
         g = self.start(jungle=False)

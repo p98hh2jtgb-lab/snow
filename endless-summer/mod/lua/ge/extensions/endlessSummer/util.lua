@@ -15,10 +15,14 @@ function M.hasAny(text, words)
 end
 
 function M.objectsOf(class)
-  local out = {}
+  local out, seen = {}, {}
   for _, key in ipairs(scenetree.findClassObjects(class) or {}) do
-    local obj = scenetree.findObject(key)
-    if obj then out[#out + 1] = obj end
+    local obj = scenetree.findObject(key) or (tonumber(key) and scenetree.findObjectById(tonumber(key)))
+    local id = obj and obj:getId()
+    if id and not seen[id] then
+      seen[id] = true
+      out[#out + 1] = obj
+    end
   end
   return out
 end

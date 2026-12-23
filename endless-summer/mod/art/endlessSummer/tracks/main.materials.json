@@ -1,0 +1,23 @@
+{
+  "endlessSummer_tracks": {
+    "class": "Material",
+    "name": "endlessSummer_tracks",
+    "mapTo": "endlessSummer_tracks",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/tracks/es_tracks_b.color.png",
+        "opacityMap": "/art/endlessSummer/tracks/es_tracks_o.data.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": true,
+    "translucentZWrite": true,
+    "castShadows": false,
+    "annotation": "NATURE"
+  }
+}

@@ -11,7 +11,8 @@ local util = require('ge/extensions/endlessSummer/util')
 local hasAny, objectsOf = util.hasAny, util.objectsOf
 local floor, sqrt, sin = math.floor, math.sqrt, math.sin
 
-local M = { planted = 0, taken = 0, busy = false }
+-- left: what stands although it may be a tree, { name, count }
+local M = { planted = 0, taken = 0, busy = false, left = {} }
 
 local TAG = 'endlessSummer'
 local SHAPES = '/levels/jungle_rock_island/art/shapes/trees/'
@@ -55,7 +56,7 @@ local PLANTS = {
 
 local tasks = {}             -- the work to do, in order: { kind, co = coroutine }
 local frameStart = 0
-local swapped = {}           -- the map's own plants we took out: { forest = id, item }
+local swapped = {}           -- the map's own plants we took out: { forest = id, item } or { static = id, collision }
 local made = {}              -- the items in our Forest
 local hurry = false          -- no pauses: the level or the Lua state goes away
 local materialsLoaded = false
@@ -86,17 +87,31 @@ end
 
 local function key(x, y, size) return floor(x / size) * 65536 + floor(y / size) end
 
--- What replaces a plant of the map's own forest: 'tree', 'bush', or nil to leave the item alone.
-local KEEP = { 'palm', 'tropical', 'vine', 'grass', 'dead', 'stump', 'fallen', 'log', 'branch', 'rock' }
-local BUSH = { 'bush', 'shrub', 'sage', 'fern', 'cactus', 'yucca' }
-local TREE = { 'tree', 'pine', 'spruce', 'conifer', 'juniper' }
-function M.replacement(shapeFile)
-  local path = shapeFile:lower():gsub('street', '')
+-- What replaces a plant of the map: 'tree', 'bush', or nil to leave the thing alone.
+local KEEP = { 'palm', 'tropical', 'grass' }                         -- anywhere in the path
+local THINGS = { 'stump', 'fallen', 'log', 'branch', 'rock', 'stone', 'boulder', 'cliff', 'fence', 'house', 'cabin',
+  'sign', 'pole', 'post', 'rail', 'wall', 'light', 'lamp', 'barrier', 'tower', 'bridge', 'bench', 'plank', 'crate',
+  'building', 'stake', 'guard', 'cable', 'wire', 'pipe', 'flag' }    -- in the name of the file
+local BUSH = { 'bush', 'shrub', 'sage', 'fern', 'cactus', 'yucca', 'hedge' }
+local TREE = { 'tree', 'pine', 'spruce', 'conifer', 'juniper', 'douglas', 'ponderosa', 'redwood', 'sequoia', 'hemlock',
+  'cypress', 'cedar', 'aspen', 'birch', 'beech', 'maple', 'poplar', 'willow', 'eucalypt', 'acacia', 'cottonwood', 'mesquite' }
+local SHORT = { fir = true, firs = true, oak = true, oaks = true, ash = true, elm = true, larch = true, alder = true, olive = true }
+
+-- shapeFile and name: of the item type. sways: it moves in the wind. height: in metres, or nil.
+function M.replacement(shapeFile, name, sways, height)
+  local path = shapeFile:lower():gsub('street', ''):gsub('alpine', ''):gsub('lodgepole', 'pine')
   if path:find('jungle_rock_island', 1, true) then return nil end
   path = path:gsub('^/?levels/[^/]+/', '') -- the name of the map says nothing about the plant
-  if hasAny(path, KEEP) then return nil end
-  if hasAny(path:match('[^/]*$'), BUSH) then return 'bush' end
-  return hasAny(path, TREE) and 'tree' or nil
+  local file = path:match('[^/]*$')
+  if hasAny(path, KEEP) or hasAny(file, THINGS) then return nil end
+  if hasAny(file, BUSH) then return 'bush' end
+  path = path .. ' ' .. (name or ''):lower()
+  local tree = hasAny(path, TREE)
+  for word in path:gmatch('%a+') do tree = tree or SHORT[word] end
+  -- not every tree says so in its name, but only plants move in the wind
+  if tree then return height and height < 2 and 'bush' or 'tree' end
+  if sways then return height and height < 4 and 'bush' or 'tree' end
+  return nil
 end
 
 local function loadMaterials()
@@ -193,46 +208,129 @@ local function waterLevels()
   end
 end
 
--- Takes the map's own trees and bushes out of its forests.
-local function takeOldPlants()
-  local groups = {}
-  for _, forest in ipairs(objectsOf('Forest')) do
-    if forest:getName() ~= FOREST then
-      local id, data, found = forest:getId(), forest:getData(), {}
-      local items = data:getItems()
-      for _, item in ipairs(items) do
-        local shape = tostring(item:getData():getShapeFile())
-        if groups[shape] == nil then groups[shape] = M.replacement(shape) or false end
-        if groups[shape] then
-          local p = item:getPosition()
-          found[#found + 1] = { forest = id, item = item, group = groups[shape], x = p.x, y = p.y, z = p.z }
-        end
-        pace()
-      end
-      for _, f in ipairs(found) do
-        data:removeItem(f.item)
-        swapped[#swapped + 1] = f
-        M.taken = M.taken + 1
-        changed()
-      end
-      local left = #data:getItems() - (#items - #found)
-      if left > 0 then
-        log('W', TAG, left .. ' of ' .. #found .. ' old trees could not be taken out')
-        M.taken = M.taken - left
-        if left == #found then -- none went, so none must be put back or replaced
-          for _ = 1, left do swapped[#swapped] = nil end
-        end
-      end
-    end
-  end
-  redraw()
+local function call(obj, method) -- nil when the game does not know the method
+  local ok, value = pcall(function() return obj[method](obj) end)
+  return ok and value or nil
 end
 
--- Where old plants stood, by tile, at most `limit` of them
+local function heightOf(box) return box and box.maxExtents.z - box.minExtents.z or nil end
+
+local function fileName(shape) return (shape:match('[^/]*$'):gsub('%.%w+$', '')) end
+
+-- What the mod makes of a shape: { group, left = how many tall ones stay }
+local function judge(shape, data, item)
+  local height = heightOf(call(item, 'getObjBox'))
+  local sways = false
+  for _, name in ipairs({ 'trunkBendScale', 'branchAmp' }) do sways = sways or (tonumber(util.field(data, name)) or 0) > 0 end
+  local kind = { group = M.replacement(shape, tostring(call(data, 'getName') or ''), sways, height), left = 0 }
+  kind.tall = not kind.group and (height or 0) >= 5 and not hasAny(shape:lower(), KEEP) and not hasAny(fileName(shape):lower(), THINGS)
+  return kind
+end
+
+local function place(f) return string.format('%s %.3f %.3f %.3f', f.shape, f.x, f.y, f.z) end
+
+-- Takes the map's own trees and bushes out of one of its forests. Returns how many would not go.
+local function takeForest(forest, kinds)
+  local id, data = forest:getId(), forest:getData()
+  local function plants(count)
+    local found = {}
+    for _, item in ipairs(data:getItems()) do
+      local itemData = item:getData()
+      local shape = tostring(itemData:getShapeFile())
+      local kind = kinds[shape]
+      if not kind then
+        kind = judge(shape, itemData, item)
+        kinds[shape] = kind
+      end
+      if kind.group then
+        local p = item:getPosition()
+        found[#found + 1] = { forest = id, item = item, shape = shape, group = kind.group, x = p.x, y = p.y, z = p.z }
+      elseif count and kind.tall then
+        kind.left = kind.left + 1
+      end
+      pace()
+    end
+    return found
+  end
+
+  local found = plants(true)
+  for _ = 1, 3 do
+    if #found == 0 then break end
+    for _, f in ipairs(found) do
+      data:removeItem(f.item)
+      swapped[#swapped + 1] = f -- at once, so that it comes back even when this work is broken off
+      M.taken = M.taken + 1
+      changed()
+    end
+    local still = plants(false)
+    if #still > 0 then -- they are still in the forest, so they must not be put back or replaced
+      local there, gone = {}, {}
+      for _, f in ipairs(still) do there[place(f)] = true end
+      for _, f in ipairs(swapped) do
+        if f.forest ~= id or not there[place(f)] then gone[#gone + 1] = f end
+      end
+      swapped, M.taken = gone, #gone
+      if #still >= #found then return #still end
+    end
+    found = still
+  end
+  return #found
+end
+
+-- Trees that are single objects instead of forest items are hidden.
+local function takeStatics()
+  for _, obj in ipairs(objectsOf('TSStatic')) do
+    local shape = util.field(obj, 'shapeName')
+    local box = call(obj, 'getWorldBox')
+    -- wider ones are painted backdrops with a whole row of trees
+    local wide = box and math.max(box.maxExtents.x - box.minExtents.x, box.maxExtents.y - box.minExtents.y) > 40
+    local group = shape ~= '' and not wide and not call(obj, 'isHidden') and M.replacement(shape, nil, false, heightOf(box))
+    if group then
+      local p = obj:getPosition()
+      swapped[#swapped + 1] = { static = obj:getId(), collision = util.field(obj, 'collisionType'), group = group, x = p.x, y = p.y, z = p.z }
+      obj:setHidden(true)
+      obj:setField('collisionType', 0, 'None')
+      M.taken = M.taken + 1
+    end
+    pace()
+  end
+end
+
+local function takeOldPlants()
+  local kinds, stuck = {}, 0
+  M.left = {}
+  for _, forest in ipairs(objectsOf('Forest')) do
+    if forest:getName() ~= FOREST then stuck = stuck + takeForest(forest, kinds) end
+  end
+  takeStatics()
+  redraw()
+  if stuck > 0 then
+    log('W', TAG, stuck .. ' old trees could not be taken out')
+    M.left[1] = { name = 'stuck', count = stuck }
+  end
+  -- tall things this mod does not know, for the panel: a tree among them has an unusual name
+  local tall = {}
+  for shape, kind in pairs(kinds) do
+    if kind.left > 0 then tall[#tall + 1] = { name = fileName(shape), count = kind.left, shape = shape } end
+  end
+  table.sort(tall, function(a, b)
+    if a.count ~= b.count then return a.count > b.count end
+    return a.shape < b.shape
+  end)
+  for i, t in ipairs(tall) do
+    log('I', TAG, 'left standing: ' .. t.count .. ' x ' .. t.shape)
+    if i <= 3 then M.left[#M.left + 1] = { name = t.name, count = t.count } end
+  end
+end
+
+-- Where old plants stood, by tile, at most `limit` of them. Trees come first, a palm counts more than a bush.
 local function oldSpots(limit)
-  local tiles, keep = {}, math.min(1, limit / math.max(1, #swapped))
+  local tiles, sum = {}, { tree = 0, bush = 0 }
+  for _, f in ipairs(swapped) do sum[f.group] = sum[f.group] + 1 end
+  local trees = math.min(sum.tree, math.max(limit * 0.75, limit - sum.bush))
+  local keep = { tree = trees / math.max(1, sum.tree), bush = (limit - trees) / math.max(1, sum.bush) }
   for _, f in ipairs(swapped) do
-    if random() < keep then
+    if random() < keep[f.group] then
       local k = key(f.x, f.y, TILE)
       tiles[k] = tiles[k] or {}
       table.insert(tiles[k], f)
@@ -378,11 +476,16 @@ local function putOldPlantsBack()
   local any = #swapped > 0
   while #swapped > 0 do
     local s = table.remove(swapped)
-    local forest = scenetree.findObjectById(s.forest)
-    if forest then forest:getData():addItem(s.item) end
+    local obj = scenetree.findObjectById(s.static or s.forest)
+    if obj and s.static then
+      obj:setHidden(false)
+      obj:setField('collisionType', 0, s.collision)
+    elseif obj then
+      obj:getData():addItem(s.item)
+    end
     changed()
   end
-  M.taken = 0
+  M.taken, M.left = 0, {}
   if any then
     redraw()
     if not hurry then be:reloadCollision() end

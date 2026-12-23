@@ -7,12 +7,14 @@
 --   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
+--   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
 -- switched off again. The panel lists the numbers.
 
 local util = require('ge/extensions/endlessSummer/util')
 local jungle = require('ge/extensions/endlessSummer/jungle')
+local tracks = require('ge/extensions/endlessSummer/tracks')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
 
 local M = {}
@@ -22,7 +24,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '0.4'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '0.5'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -43,6 +45,7 @@ local DEFAULTS = {
   flowers = true,
   plants = true,
   sky = true,
+  tracks = true,    -- tyre tracks on the green ground
   guard = true,     -- switch off a part that ruins the frame rate
 }
 
@@ -75,6 +78,7 @@ local settings = {}
 local active = {}     -- part name -> key it was applied with
 local saved = {}      -- terrain: list of { id, field, value }
 local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
+local newGrip = false -- terrain: the physics have to read the ground again
 local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
 local survey = nil    -- by terrain material name: { roadside = lies mostly under roads, area = square metres }, once per level
 local change = nil    -- the change in progress: { todo = parts to switch on, part = the last one, fps = before it, ... }
@@ -217,6 +221,13 @@ local function setTerrainField(layer, name, value)
   layer.mat:setField(name, 0, value)
 end
 
+-- Sand and dirt throw up dust under the wheels, grass does not. The tyres get the grip of grass with it.
+local function makeGrassy(layer)
+  if field(layer.mat, 'groundmodelName'):upper() == 'GRASS' then return end
+  setTerrainField(layer, 'groundmodelName', 'GRASS')
+  newGrip = true
+end
+
 -- The engine measures texture sizes in terrain squares, which are not always 1 m
 local function metres(layer, size) return tostring(math.max(1, math.floor(size / layer.square + 0.5))) end
 
@@ -296,6 +307,8 @@ local function updateTerrain()
     local block = scenetree.findObjectById(job[1])
     if block then block:updateMaterial(job[2], job[3]) end
   end
+  if newGrip then be:reloadCollision() end
+  newGrip = false
 end
 
 local terrain = {}
@@ -319,7 +332,10 @@ function terrain.apply()
         done = paintPbr(layer)
         if done and layer.kind == 'lush' then first[layer.set] = layer end
       end
-      if done then painted[#painted + 1] = layer end
+      if done then
+        if layer.kind == 'lush' then makeGrassy(layer) end
+        painted[#painted + 1] = layer
+      end
     end
   end
   counts.terrain = #painted
@@ -331,6 +347,7 @@ function terrain.revert()
     local s = saved[i]
     local mat = scenetree.findObjectById(s.id)
     if mat then mat:setField(s.field, 0, s.value) end
+    if s.field == 'groundmodelName' then newGrip = true end
   end
   terrainQueue = {}
   readAgain(painted) -- shows after the next updateTerrain()
@@ -600,19 +617,36 @@ function palms.key()
     tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
-function palms.apply()
-  local kinds = {} -- for the map's main terrain block, by its material index
+-- The green materials of the map's main terrain block: material index -> 'lush' or 'moss'
+local function greenGround()
+  local kinds = {}
   local block = core_terrain.getTerrain()
   local id = block and block:getId()
   for _, layer in ipairs(terrainLayers()) do
     for _, slot in ipairs(layer.slots) do
-      if slot[1] == id and layer.kind then kinds[slot[2]] = layer.kind == 'moss' and 0.4 or 1 end
+      if slot[1] == id then kinds[slot[2]] = layer.kind end
     end
   end
-  jungle.grow({ level = settings.jungle, kinds = kinds })
+  return kinds
+end
+
+function palms.apply()
+  local chances = {}
+  for i, kind in pairs(greenGround()) do chances[i] = kind == 'moss' and 0.4 or 1 end
+  jungle.grow({ level = settings.jungle, kinds = chances })
 end
 
 function palms.revert() jungle.clear() end
+
+-- tyre tracks ---------------------------------------------------------------------------------
+
+local marks = {}
+
+function marks.key()
+  return settings.tracks and settings.terrain and (tostring(settings.beaches) .. ' ' .. tostring(settings.rocks))
+end
+function marks.apply() tracks.start(greenGround()) end
+function marks.revert() tracks.stop() end
 
 -- control -------------------------------------------------------------------------------------
 
@@ -624,6 +658,7 @@ local PARTS = {
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
   { name = 'jungle', part = palms, label = 'Palms', settings = { swapTrees = true, jungle = true } },
   { name = 'plants', part = greenery, label = 'Green bushes', settings = { plants = true } },
+  { name = 'tracks', part = marks, label = 'Tyre tracks', settings = { tracks = true, terrain = true } },
 }
 
 local function attempt(what, fn, ...)
@@ -638,7 +673,7 @@ end
 local function sendState()
   counts.jungle, counts.oldTrees = jungle.planted, jungle.taken
   local state = { version = VERSION, counts = counts, error = lastError, level = levelLoaded(), steps = steps,
-    needsReload = needsReload, busy = change and (change.part and change.part.label or 'FPS') or nil }
+    needsReload = needsReload, left = jungle.left, busy = change and (change.part and change.part.label or 'FPS') or nil }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -827,7 +862,8 @@ function M.report()
       set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
-  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken)
+  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', pieces of tyre track: ' .. tracks.pieces)
+  for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
     log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))
   end
@@ -857,6 +893,11 @@ function M.onUpdate(dtReal)
       log('E', TAG, lastError)
     end
   end
+  if active.tracks and not attempt('tyre tracks', tracks.update, dtReal) then
+    attempt('tyre tracks off', tracks.stop) -- one error is enough, not one per frame
+    active.tracks = nil
+    sendState()
+  end
   if change then step(took, working) end
   if startTimer then
     startTimer = startTimer - dtReal
@@ -876,7 +917,7 @@ end
 M.onClientStartMission = scheduleStart
 function M.onClientEndMission()
   revertAll(true)
-  terrainQueue, plantQueue = {}, {}
+  terrainQueue, plantQueue, newGrip = {}, {}, false
   survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
 end

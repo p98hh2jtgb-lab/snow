@@ -12,6 +12,7 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
         { key: 'flowers', label: 'Flowers' },
         { key: 'plants', label: 'Green trees and bushes' },
         { key: 'swapTrees', label: 'Palms replace old trees' },
+        { key: 'tracks', label: 'Tyre tracks on grass' },
         { key: 'sky', label: 'Clear summer sky' },
         { key: 'guard', label: 'Protect my FPS' }
       ]

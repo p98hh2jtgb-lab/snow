@@ -21,6 +21,7 @@
     <div class="error" ng-if="s.error">{{ s.error }}</div>
     <div class="info" ng-if="s.busy">Working: {{ s.busy }}…</div>
     <div class="info" ng-if="s.enabled && !s.busy">{{ s.counts.terrain }} green grounds, {{ s.counts.grass }} leafy, {{ s.counts.jungle }} palms and bushes, {{ s.counts.oldTrees }} old trees out</div>
+    <div class="info" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></div>
     <div class="steps">
       <div ng-repeat="f in s.steps" ng-class="{bad: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }} FPS{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>
       <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
