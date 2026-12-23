@@ -85,18 +85,27 @@ local function touch(a, b)
     and a.minExtents.z < b.maxExtents.z + 0.5 and b.minExtents.z < a.maxExtents.z + 0.5
 end
 
+-- The game takes the box away together with its object
+local function copyBox(b)
+  local lo, hi = b.minExtents, b.maxExtents
+  return { minExtents = { x = lo.x, y = lo.y, z = lo.z }, maxExtents = { x = hi.x, y = hi.y, z = hi.z } }
+end
+local NOTHING = { minExtents = { x = 0, y = 0, z = 0 }, maxExtents = { x = 0, y = 0, z = 0 } }
+
 local function pace()
   if clock() > sliceEnd then coroutine.yield() end
 end
 
 -- Finds what lies under this point and what belongs to it
 local function search(x, y, z)
-  local found, all = {}, {}
-  for _, obj in ipairs(util.objectsOf('TSStatic', pace)) do
-    local b = obj:getWorldBox()
+  local found, all, ids = {}, {}, {}
+  for _, obj in ipairs(util.objectsOf('TSStatic')) do ids[#ids + 1] = obj:getId() end
+  for _, id in ipairs(ids) do -- it runs over several frames, and an object can go in the meantime: its box is read at once and copied
+    local obj = scenetree.findObjectById(id)
+    local b = obj and copyBox(obj:getWorldBox()) or NOTHING
     local size = max(b.maxExtents.x - b.minExtents.x, b.maxExtents.y - b.minExtents.y)
     if size > 0.5 and size < LARGEST then
-      local one = { id = obj:getId(), box = b, folder = bare(util.field(obj, 'shapeName')):match('^(.*)/') or '' }
+      local one = { id = id, box = b, folder = bare(util.field(obj, 'shapeName')):match('^(.*)/') or '' }
       all[#all + 1] = one
       if size >= SMALLEST and inside(b, x, y, z) then found[#found + 1] = one one.taken = true end
     end
@@ -286,6 +295,13 @@ function M.refresh(deleted)
   maps[getMissionFilename()] = out
   save()
   tell()
+end
+
+-- The objects that are ours, { [id] = true }
+function M.ids()
+  local ids = {}
+  for _, id in pairs(live) do ids[id] = true end
+  return ids
 end
 
 -- The button in the panel. What stands stays.

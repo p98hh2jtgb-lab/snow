@@ -2,15 +2,20 @@
 --
 -- It begins where the car stands when the player presses the button, and goes where its nose points. The ground ahead is measured
 -- with rays, and the whole scene is built to fit: a smooth run-up over the rough ground, the ramp, at the edge of a cliff if there
--- is one far enough ahead, the trains, and hard ground that slopes away under the flying car and leads down to the bottom
--- (course.lua). How long the gap is follows from the number of trains, the speed on the sign from the gap.
--- Nothing of the map is changed. Trees and rocks that stand in the way are taken out and come back with jungle.release().
+-- is one far enough ahead, the trains, and a wrecked ridge that slopes away under the flying car and leads down to the bottom
+-- (course.lua), with burnt land and lava below it (burnt.lua). How long the gap is follows from the number of trains, the speed on
+-- the sign from the gap. Nothing of the map is lost. Trees that stand there are taken out and come back with jungle.release(), houses
+-- and other things with clearing.back().
 
 local util = require('ge/extensions/endlessSummer/util')
 local mesh = require('ge/extensions/endlessSummer/mesh')
 local trains = require('ge/extensions/endlessSummer/trains')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local course = require('ge/extensions/endlessSummer/course')
+local burnt = require('ge/extensions/endlessSummer/burnt')
+local clearing = require('ge/extensions/endlessSummer/clearing')
+local placed = require('ge/extensions/endlessSummer/placed')
+local lively = require('ge/extensions/endlessSummer/alive')
 local repair = require('ge/extensions/endlessSummer/repair')
 local abs, ceil, floor, max, min, pi, sqrt = math.abs, math.ceil, math.floor, math.max, math.min, math.pi, math.sqrt
 
@@ -25,8 +30,8 @@ local M = {
 local MESH, BRIDGE = 'endlessSummer_jump_', 'endlessSummer_bridge_'
 local FILES = { [MESH .. 'lava'] = '/art/endlessSummer/jump/main.materials.json', [BRIDGE .. 'paper'] = '/art/endlessSummer/bridge/main.materials.json' }
 local SIGNS, LAVA, LAMP = MESH .. 'signs', MESH .. 'lava', MESH .. 'lamp'
-local PIT = MESH .. 'pit'
-local GROUND = { dirt = MESH .. 'dirt', mud = MESH .. 'mud', rock = MESH .. 'rock', log = MESH .. 'log' }
+local GROUND = { dirt = MESH .. 'dirt', mud = MESH .. 'mud', rock = MESH .. 'rock', crust = MESH .. 'crust', log = MESH .. 'log', concrete = MESH .. 'concrete', rust = MESH .. 'rust', lava = LAVA,
+  iron = BRIDGE .. 'iron' }
 local ROAD, BLOCK, STONE, RACE, IRON, WHITE, RED, RUBBER = BRIDGE .. 'race_road', BRIDGE .. 'block', BRIDGE .. 'stone', BRIDGE .. 'race', BRIDGE .. 'iron',
   BRIDGE .. 'white', BRIDGE .. 'red', BRIDGE .. 'rubber'
 
@@ -41,20 +46,21 @@ local TALL = 45           -- metres of straight ramp at most, for a place where 
 local BEFORE, AFTER = 5, 6 -- metres from the ramp to the first train and from the last one to the landing
 local DROP = 2.2          -- metres from the end of the ramp down to the landing
 local CLEAR = 0.7         -- metres from the roof of a train up to the landing
-local FALL = { 0.22, 0.28, 0.35 } -- the way down after it: how steep, the first that comes to the ground
+local FALL = { 0.23, 0.29, 0.36 } -- the way down after it: how steep, the first that comes to the ground
 local DOWN_STEEP = 0.26   -- and how steep it follows the ground there
-local LAND, MOST = 288, 480 -- metres of it, at least and at most: every kind of ground of course.lua comes once
+local LAND, MOST = course.LEAST, 680 -- metres of it, at least and at most: it goes on as long as there is something further down
 local HALF, WALL, THICK = 5, 0.95, 0.35 -- half the width of the run-up, and its walls
 local DEEP = 1.1          -- metres, how thick the road is where it stands on pillars
-local FREE = 40           -- metres on both sides of the trains where no tree stands
 local GRAVITY, DRAG = 9.81, 1.07
 
 M.HILL = 'The ground ahead is too high here. Turn the car to where it goes down, or to flat ground.'
 M.HERE = 'The car stands on the jump. Drive down to the ground first.'
 M.NONE = 'Stop the car where the start should be, with its nose to where you want to jump.'
 
-local shapes = mesh.new(MESH, { [BLOCK] = 4, [GROUND.rock] = 5, [GROUND.log] = 2 })
+local shapes = mesh.new(MESH, { [BLOCK] = 4, [GROUND.rock] = 5, [GROUND.log] = 2, [GROUND.crust] = 6, [GROUND.concrete] = 4, [GROUND.rust] = 2 }, { [GROUND.rust] = true })
 local part, quad, point, box, beam, tube, emit = shapes.part, shapes.quad, shapes.point, shapes.box, shapes.beam, shapes.tube, shapes.emit
+
+local alive = lively.new(shapes, MESH)
 
 local clock = os.clockhp or os.clock
 local job, sliceEnd = nil, 0
@@ -234,7 +240,7 @@ local function try(p, near, wide, edge, length, steep)
     local t = p.ends and max(0, 1 - (p.long - d) / 10) or 0
     return z * (1 - t) + (under[last] - LIFT + 0.04) * t
   end
-  p.surface, p.kind = course.shape(line_, p.long, p.ends)
+  p.surface, p.kind, p.pool, p.gaps = course.shape(line_, p.long, p.ends)
   p.stop, p.down = s0 + p.long, z0 - line_(p.long)
 
   p.rails = z0 - CLEAR - high
@@ -399,7 +405,7 @@ end
 local function apron(p, a, half, way, mat)
   local near, away = frame(p, a.s), frame(p, a.s + 5 * way)
   shapes.from({ near.x, near.y, a.z })
-  local cut, road, wide = 6, part(mat), mat == ROAD and 1 or 4
+  local cut, road, wide = half > 12 and 14 or 6, part(mat), mat == ROAD and 1 or half * 0.55
   local function edge(f, k)
     local off = half - 2 * half * k / cut
     return off, min(a.z, low(p, f, off, a.z + 3))
@@ -446,23 +452,21 @@ local function furnish(p)
   local f, up = gate(p, s, z, HALF + 1.2, 5.6)
   box(part(IRON), f, 0, 0.05, up, up + 2.1, 6.3, 0.16, 3)
   sign(f, 0, -0.05, up + 0.05, 6, 2, 0, 2, 6, 2)
-  if p.pit then -- where a broken car is repaired: a green frame on the road and a cross in the middle of it
-    local a, b, half = p.start + 2, p.start + 13, 3.6
-    shapes.from({ p.x, p.y, roadAt(p.run, 0) })
-    local function stripe(s0, s1, q0, q1)
-      local g0, g1, z0, z1 = frame(p, s0), frame(p, s1), roadAt(p.run, s0) + 0.025, roadAt(p.run, s1) + 0.025
-      quad(part(PIT), point(g0, q1, 0, z0), point(g0, q0, 0, z0), point(g1, q0, 0, z1), point(g1, q1, 0, z1), mesh.SPOT, mesh.SPOT, mesh.SPOT, mesh.SPOT, 0, 0, 1)
+  -- white lines on the asphalt in front of the car: the start line from edge to edge, and the box of the grid round its nose
+  shapes.soft(true) -- only to be seen, a wheel does not feel them
+  shapes.from({ p.x, p.y, roadAt(p.run, 0) })
+  local function stripe(s0, s1, q0, q1)
+    local n = ceil((s1 - s0) / 0.5) -- the road bends every 4 m, so it goes in short pieces
+    for k = 1, n do
+      local a, b = s0 + (s1 - s0) * (k - 1) / n, s0 + (s1 - s0) * k / n
+      local g0, g1, z0, z1 = frame(p, a), frame(p, b), roadAt(p.run, a) + 0.025, roadAt(p.run, b) + 0.025
+      quad(part(WHITE), point(g0, q1, 0, z0), point(g0, q0, 0, z0), point(g1, q0, 0, z1), point(g1, q1, 0, z1), mesh.SPOT, mesh.SPOT, mesh.SPOT, mesh.SPOT, 0, 0, 1)
     end
-    for k = 0, 11 do -- the road bends every 4 m, so it goes in short pieces
-      for _, way in ipairs({ -1, 1 }) do stripe(a + (b - a) * k / 12, a + (b - a) * (k + 1) / 12, half * way - 0.09, half * way + 0.09) end
-    end
-    for _, s_ in ipairs({ a, b }) do stripe(s_ - 0.09, s_ + 0.09, -half, half) end
-    local m = (a + b) / 2
-    stripe(m - 1.2, m - 0.4, -0.4, 0.4)
-    stripe(m - 0.4, m + 0.4, -1.2, 1.2)
-    stripe(m + 0.4, m + 1.2, -0.4, 0.4)
-    emit(true)
   end
+  stripe(4.2, 4.7, 0.15 - HALF, HALF - 0.15)
+  stripe(3.0, 3.15, -1.55, 1.55)
+  for _, way in ipairs({ -1, 1 }) do stripe(1.3, 3.0, 1.475 * way - 0.075, 1.475 * way + 0.075) end
+  shapes.soft(false)
   -- flags along the way, further apart than the car is long
   local n = max(1, floor((p.foot - p.start - 20) / 24))
   for k = 1, n do
@@ -507,11 +511,20 @@ local function furnish(p)
   end
   chequers(0, 1.2, 4.6)
   chequers(1.2, 2.4, 4.6)
+  for _, g in ipairs(p.gantries) do -- how far it is from the ramp, on what still stands
+    local f, wide = frame(p, p.first + g[1]), 1.3 * (#tostring(floor(p.gap + g[1])) + 1)
+    shapes.from({ f.x, f.y, g[2] })
+    for _, way in ipairs({ -1, 1 }) do beam(part(IRON), point(f, wide * 0.42 * way, 0, g[2]), point(f, wide * 0.42 * way, 0, g[2] - 0.5), 0.05, 0.05, 0) end
+    box(part(IRON), f, 0, 0.05, g[2] - 3.1, g[2] - 0.45, wide + 0.1, 0.1, 3)
+    number(f, 0, -0.02, g[2] - 3.07, 2.6, floor(p.gap + g[1]), unpack(METRES))
+    number(frame(p, p.first + g[1], 0), 0, -0.12, g[2] - 3.07, 2.6, floor(p.gap + g[1]), unpack(METRES))
+    emit()
+  end
   for m = ceil((p.gap + 3) / 10) * 10, min(p.stop - p.lip - 12, p.gap + 100), 10 do
     local d = m - p.gap
     for _, way in ipairs({ -1, 1 }) do
       local digits = #tostring(m)
-      local mid = (course.half(d) - 0.5) * way
+      local mid = (course.half(d) - 0.7) * way
       local g, h = frame(p, p.lip + m), p.surface(d, mid)
       box(part(IRON), g, mid, 0.05, h - 0.5, h + 1.2, 0.1, 0.1, 0)
       box(part(IRON), g, mid, 0.05, h + 1.2, h + 2.46, 0.6 * (digits + 1) + 0.06, 0.08, 3)
@@ -541,44 +554,6 @@ local function furnish(p)
       end
     end
     box(part(RED), g, 0, 0.9, h - 0.5, h + 1.6, 2 * wide, 0.4, 2)
-  end
-  emit(true)
-end
-
--- The lava: a sheet that lies on the ground round the trains, at sea level above water. Its rim goes under the ground.
-local function lava(p)
-  local a, b, wide, step = p.lip + 1, p.lip + p.gap + 60, 84, 6
-  local nx, ny = ceil((b - a) / step), 2 * wide / step
-  local grid, z = {}, p.top + 25
-  p.lava = {}
-  for i = 0, nx do
-    grid[i], p.lava[i] = {}, {}
-    for k = 0, ny do
-      local s, q = a + (b - a) * i / nx, -wide + k * step
-      local x, y = p.x + p.tx * s - p.ty * q, p.y + p.ty * s + p.tx * q
-      local h = max(ground(x, y, p.rails - 1), sea or -1000)
-      -- the rim is not a straight line
-      local far = max(abs(q) / wide, i == nx and 1 or 0, i == 0 and 1 or 0) + 0.10 * math.sin(s * 0.23 + q * 0.11) + 0.05 * math.sin(s * 0.61 - q * 0.4)
-      p.lava[i][k] = far < 0.93 and h > -900 and h + 0.4 or nil
-      grid[i][k] = { x, y, h + (p.lava[i][k] and 0.4 or -0.5), h }
-    end
-    pace()
-  end
-  p.lavaAt = function(s, q) -- height of the lava, or nil
-    local i, k = floor((s - a) / (b - a) * nx + 0.5), floor((q + wide) / step + 0.5)
-    return p.lava[i] and p.lava[i][k]
-  end
-  shapes.from({ p.x + p.tx * (p.lip + p.gap / 2), p.y + p.ty * (p.lip + p.gap / 2), p.rails })
-  local function uv(c) return { c[1] / 16, c[2] / 16 } end
-  for i = 1, nx do
-    for k = 1, ny do
-      local c1, c2, c3, c4 = grid[i - 1][k - 1], grid[i - 1][k], grid[i][k], grid[i][k - 1]
-      local lo, hi = min(c1[4], c2[4], c3[4], c4[4]), max(c1[4], c2[4], c3[4], c4[4])
-      if hi - lo < 9 and lo > -900 and (p.lava[i - 1][k - 1] or p.lava[i - 1][k] or p.lava[i][k] or p.lava[i][k - 1]) then
-        quad(part(LAVA), c1, c2, c3, c4, uv(c1), uv(c2), uv(c3), uv(c4), 0, 0, 1)
-      end
-    end
-    emit()
   end
   emit(true)
 end
@@ -629,7 +604,7 @@ local function build(p, fire)
   end
   road(p, p.run, HALF, walls, 9)
   apron(p, p.run[1], HALF, -1, ROAD)
-  course.build(shapes, p, frame, ground, GROUND)
+  course.build(shapes, p, frame, ground, GROUND, alive)
   if p.ends then apron(p, { s = p.stop, z = p.surface(p.long, 0) }, course.half(p.long), 1, GROUND.dirt) end
   furnish(p)
   local first = p.lip + BEFORE
@@ -639,8 +614,9 @@ local function build(p, fire)
     trains.build(shapes, p.what, i, f, p.rails, function(x, y) return max(ground(x, y, p.rails - 1.5), p.rails - 250) end)
   end
   emit(true)
-  lava(p)
+  p.lavaAt = burnt.build(shapes, p, p.lip + 1, p.stop + (p.ends and 20 or 30), ground, sea, frame, GROUND, alive)
   if fire then ring(p) end
+  alive.finish()
 end
 
 -- the car -------------------------------------------------------------------------------------
@@ -713,6 +689,7 @@ function M.watch(dtReal, level, seconds, mends)
     asked = min(asked, 0)
   end
   repair.update(dtReal, car, z)
+  alive.update(dtReal, core_camera and core_camera.getPosition() or pos)
   if state ~= 'air' then
     if z and abs(q) < HALF + 1 and pos.z - z > -0.5 and pos.z - z < 3 then
       if s < p.lip - 3 then
@@ -746,7 +723,8 @@ function M.watch(dtReal, level, seconds, mends)
   -- the lava
   local over = groundAt(p, s, q)
   local onRoad = over and pos.z > over - 0.5 -- the way down can lie just above it
-  local hot = p.lavaAt and not onRoad and p.lavaAt(s, q)
+  local pool = over and p.pool(s - p.first)
+  local hot = pool and pool - 0.35 or p.lavaAt and not onRoad and p.lavaAt(s, q)
   if hot and pos.z < hot + 1.3 and p.burnt ~= car:getId() then
     p.burnt = car:getId()
     car:queueLuaCommand('if not endlessSummer_lava then extensions.load("endlessSummer_lava") endlessSummer_lava.water = false end endlessSummer_lava.burn()')
@@ -788,7 +766,9 @@ local function clear()
   site, state, over_ = nil, 'idle', 0
   slow(nil)
   repair.stop()
-  return shapes.clear()
+  alive.clear()
+  local back = clearing.back()
+  return shapes.clear() or back
 end
 
 -- Is this point on the jump that stands, or in it?
@@ -804,9 +784,8 @@ function M.isOn(pos)
   return not terrain or pos.z - (terrain:getHeight(vec3(pos.x, pos.y, 0)) or -1000) > 2.2
 end
 
--- at: { x, y, z, tx, ty }, a place and the way ahead. what: 1 trains, 2 lorries. pit: a mark on the road
--- where a broken car is repaired. The work is left to update()
-function M.start(at, what, count, fire, pit)
+-- at: { x, y, z, tx, ty }, a place and the way ahead. what: 1 trains, 2 lorries. The work is left to update()
+function M.start(at, what, count, fire)
   clear()
   M.info, M.problem, M.busy, M.waiting = nil, nil, true, false
   job = coroutine.create(function()
@@ -825,19 +804,34 @@ function M.start(at, what, count, fire, pit)
       for _ = 1, 10 do coroutine.yield() end -- what has just gone may still be in the way of the rays
     end
     free(function(s, q) return s > -BACK - 8 and s < RUN + 130 + MOST and abs(q) < course.WIDE + 3 end)
+    -- What the map has on the ground beyond the ramp goes, then all is measured again: the way can lie lower now
+    local kept = placed.ids()
+    local function open(from, to)
+      local n = clearing.take(function(x, y, corner)
+        local s, q = where(away, { x = x, y = y })
+        return s > from and (corner or s < to and abs(q) < burnt.SIDE + 4)
+      end, terrain, kept, pace)
+      if n == 0 then return false end
+      be:reloadCollision()
+      for _ = 1, 3 do coroutine.yield() end
+      return true
+    end
     local p, problem = plan(at, what, count)
+    if open(p and p.lip + 1 or 70, (p and p.stop or 70 + MOST) + 20) or not p then
+      p, problem = plan(at, what, count)
+      if p and open(p.lip + 1, p.stop + 20) then p, problem = plan(at, what, count) end
+    end
     if not p then
       M.problem = problem
       return
     end
-    free(function(s, q) return s > p.start - 8 and s < p.stop + 8 and abs(q) < (s < p.lip and HALF or course.WIDE + 3) + 4 or s > p.lip - 4 and s < p.lip + p.gap + 8 and abs(q) < FREE end)
-    p.pit = pit
+    free(function(s, q) return s > p.start - 8 and s < p.stop + 8 and abs(q) < HALF + 4 or s > p.lip and s < p.stop + 20 and abs(q) < burnt.SIDE + 2 end)
     build(p, fire)
     be:reloadCollision() -- the wheels run on the new road
     p.info = { gap = floor(p.gap + 0.5), speed = p.speed, high = floor(p.deep + 0.5), run = floor(p.lip + 0.5), long = floor(p.long + 0.5), down = floor(p.down + 0.5), cliff = p.edge ~= nil, bottom = p.ends }
     site, M.info, best = p, p.info, 0
-    log('I', 'endlessSummer', string.format('jump: %d x %s, gap %.1f m, %d km/h, run-up %.0f m, ramp %.1f m high, %.0f m above the ground, then %.0f m of hard ground, %.0f m down%s, %d meshes', count,
-      what == 2 and 'lorry' or 'train', p.gap, p.speed, p.foot - p.start, p.top - p.footZ, p.deep, p.long, p.down, p.ends and '' or ', not to the bottom', shapes.count()))
+    log('I', 'endlessSummer', string.format('jump: %d x %s, gap %.1f m, %d km/h, run-up %.0f m, ramp %.1f m high, %.0f m above the ground, then %.0f m of hard ground, %.0f m down%s, %d things of the map out of the way, %d meshes, %d blades, %d fires, %d smokes', count,
+      what == 2 and 'lorry' or 'train', p.gap, p.speed, p.foot - p.start, p.top - p.footZ, p.deep, p.long, p.down, p.ends and '' or ', not to the bottom', clearing.count, shapes.count(), alive.counts()))
     local car = be:getPlayerVehicle(0)
     if car and covers(car:getPosition()) then -- the road has come up under it
       M.busy = false
@@ -855,7 +849,7 @@ function M.update()
   job, M.busy, M.waiting, M.changed = nil, false, false, true
   if not ok then M.problem = 'The jump could not be built, see the error above.' end
   if not site then
-    clear()
+    if clear() then be:reloadCollision() end
     jungle.release()
   end
   return not ok and tostring(err) or nil
@@ -869,6 +863,7 @@ end
 
 function M.onLevelEnd()
   M.stop(true)
+  clearing.forget()
   terrain, sea = nil, nil
 end
 

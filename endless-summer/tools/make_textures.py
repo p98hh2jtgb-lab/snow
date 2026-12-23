@@ -1162,6 +1162,75 @@ def jump_ground():
     save(rock, 5 * (1 - np.exp(-big / 7)) + 2.2 * (1 - np.exp(-fine / 3.5)) + 1.6 * chip + 2 * layers + 1.2 * noise(4), 'rock', 0.6)
 
 
+def jump_ruins():
+    """What stands about on the hard ground and in the scenes: burnt rock with fire in its cracks, concrete, rust, a saw blade, the signs of a closed road"""
+    global rng
+    rng = np.random.default_rng(97)
+
+    def save(colour, name, step=3):
+        Image.fromarray(np.clip(np.round(colour / step) * step, 0, 255).astype(np.uint8), 'RGB').save(JUMP / f'es_jump_{name}.color.png', optimize=True)
+
+    def relief(height, name, much=0.6):
+        n = np.round(normals(gaussian_filter(height, 0.8, mode='wrap') * much) / 3) * 3
+        Image.fromarray(np.clip(n, 0, 255).astype(np.uint8), 'RGB').save(JUMP / f'es_jump_{name}_nm.normal.png', optimize=True)
+
+    # burnt rock, 6 m wide. Not every crack glows
+    big, plate = cracks(N, 22, 26)
+    fine, chip = cracks(N, 260, 9)
+    alive = np.clip(0.75 + 0.8 * noise(70), 0, 1)
+    wide = 3.5 + 4.5 * alive
+    heat = np.clip(1.25 - big / wide, 0, 1) * alive
+    halo = np.exp(-big / 22) * alive
+    light = 1 + 0.12 * plate + 0.08 * chip + 0.08 * noise(5) + 0.06 * noise(1.1)
+    rock = np.array((58, 50, 46), float) * (light * (1 - 0.35 * np.exp(-fine / 2.5)))[..., None] + np.array((60, 15, 2), float) * halo[..., None]
+    hot = np.array((255, 92, 10), float) * np.clip(heat * 1.6, 0, 1)[..., None] + np.array((0, 120, 40), float) * np.clip(heat * 2 - 0.9, 0, 1)[..., None]
+    save(rock * (1 - np.clip(heat * 1.5, 0, 1))[..., None] + hot, 'crust_b')
+    save(hot + np.array((62, 12, 0), float) * (halo * (1 - heat))[..., None], 'crust_g')
+    relief(5 * (1 - np.exp(-big / 7)) + 2.2 * (1 - np.exp(-fine / 3.5)) + 1.6 * chip + 1.2 * noise(4), 'crust')
+
+    # concrete, 4 m wide
+    big, plate = cracks(N, 9, 30)
+    stain = np.clip(0.5 + 0.5 * noise(60), 0, 1)[..., None]
+    pits = np.clip(noise(1.6) - 1.9, 0, 1)
+    grey = (np.array((168, 162, 150), float) * (1 - stain) + np.array((128, 120, 108), float) * stain) * (1 + 0.05 * noise(9) + 0.035 * noise(1) - 0.6 * pits - 0.5 * np.exp(-big / 1.6))[..., None]
+    save(grey, 'concrete_b')
+
+    # rust, 2 m wide
+    spots = np.clip(0.5 + 0.7 * noise(22) + 0.35 * noise(5), 0, 1)[..., None]
+    old = np.clip(0.4 * noise(40) + 0.5 * noise(8) - 0.35, 0, 1)[..., None]
+    rust = np.array((112, 54, 26), float) * (1 - spots) + np.array((66, 38, 27), float) * spots
+    save((rust * (1 - old) + np.array((92, 86, 80), float) * old) * (1 + 0.07 * noise(1.2) + 0.05 * noise(3))[..., None], 'rust_b')
+
+    # a round saw blade, its middle is the one of the picture and its teeth reach to the edge
+    y, x = (np.mgrid[0:N, 0:N] + 0.5) / N * 2 - 1
+    r, a = np.hypot(x, y), np.arctan2(y, x)
+    turned = 0.05 * np.sin(r * 260) + 0.04 * np.sin(r * 97 + 1)
+    shine = 0.22 * np.cos(2 * a - 0.6) ** 6 + 0.16 * np.cos(2 * a + 1.3) ** 8
+    steel = np.array((142, 146, 150), float) * (1 + turned + shine + 0.05 * noise(1))[..., None]
+    old = np.clip(0.9 * noise(30) + 0.5 * noise(7) + 1.6 * (0.55 - r), 0, 1)[..., None] * 0.85
+    blade_ = steel * (1 - old) + np.array((122, 62, 32), float) * (1 + 0.12 * noise(4))[..., None] * old
+    for k in range(6): # slots
+        b = (a - k * math.pi / 3 + math.pi) % (2 * math.pi) - math.pi
+        blade_[(np.abs(b * r) < 0.018) & (r > 0.5) & (r < 0.8) | (np.hypot(x - 0.5 * math.cos(k * math.pi / 3), y - 0.5 * math.sin(k * math.pi / 3)) < 0.035)] = (20, 19, 18)
+        blade_[np.hypot(x - 0.17 * math.cos(k * math.pi / 3 + 0.5), y - 0.17 * math.sin(k * math.pi / 3 + 0.5)) < 0.03] = (40, 38, 36)
+    blade_[(r < 0.075)] = (26, 25, 24)
+    blade_[(r > 0.235) & (r < 0.25)] *= 0.55
+    save(blade_ * np.where(r > 0.87, 1.25, 1)[..., None], 'blade_b')
+
+    # 1024 x 512: a board ROAD CLOSED above, red and white stripes below
+    img = Image.new('RGB', (1024, 512), (244, 243, 238))
+    d = ImageDraw.Draw(img)
+    for k in range(-3, 18):
+        d.polygon([(k * 128, 512), (k * 128 + 64, 512), (k * 128 + 64 + 128, 384), (k * 128 + 128, 384)], fill=(206, 26, 20))
+    d.rectangle((0, 0, 1024, 384), fill=(206, 26, 20))
+    d.rectangle((18, 18, 1006, 366), fill=(246, 245, 240))
+    for text, top in (('ROAD', 44), ('CLOSED', 206)):
+        wide = words(Image.new('RGB', (1, 1)), text, 0, 0, 134, 0, 1.12 if text == 'CLOSED' else 1.3)
+        words(img, text, 512 - wide / 2, top, 134, (18, 18, 20), 1.12 if text == 'CLOSED' else 1.3)
+    a = np.asarray(img)
+    Image.fromarray(np.concatenate((a, a[::-1])), 'RGB').quantize(64, dither=Image.Dither.NONE).convert('RGB').save(JUMP / 'es_jump_closed_b.color.png', optimize=True)
+
+
 def jump():
     global rng
     rng = np.random.default_rng(51)
@@ -1179,6 +1248,7 @@ def jump():
     jump_signs()
     jump_lava()
     jump_ground()
+    jump_ruins()  # es_jump_comic_b and _o are drawn pictures, put together once and not made here
 
 
 def icon():

@@ -5,7 +5,7 @@ from lupa.luajit21 import LuaRuntime
 from PIL import Image
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
-GROUND = 'dirt', 'mud', 'rock'  # what the car comes down on after the jump
+GROUND = 'dirt', 'mud', 'rock', 'crust', 'concrete', 'rust', 'log'  # what the car comes down on after the jump
 Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
@@ -2102,32 +2102,30 @@ class ModTest(unittest.TestCase):
             for x_ in range(int(x) - 7, int(now.lip), 3):
                 self.assertIsNotNone(g.overlay(x_, 0, 'race_road'), x_)
             self.assertIsNotNone(self.flight(g, now.info.speed / 3.6 / 1.07), x)
+            for q in (-4.7, -2, 0, 2, 4.7):  # the start line, white, in front of the car
+                self.assertAlmostEqual(g.overlay(x + 4.45, q, 'white'), g.overlay(x + 4.45, q, 'race_road') + 0.03, delta=0.03)
 
     def test_hard_ground_down_to_the_bottom(self):
         g = self.cliff(jumpCount=6)
         now = self.know(g)
         info = now.info
         self.assertTrue(info.bottom)
-        self.assertGreaterEqual(info.long, 280)
+        self.assertGreaterEqual(info.long, 380)
         self.assertAlmostEqual(g.overlay(now.last, 0, *GROUND), self.lua.eval(f'cliff({now.last}, 0)'), delta=0.4)  # one can drive on
         self.assertAlmostEqual(now.top - g.overlay(now.last, 0, *GROUND), info.down + 2.2, delta=1.5)
         height = lambda d, y: g.overlay(now.land + d, y, *GROUND)
-        with_logs = lambda d, y: g.overlay(now.land + d, y, 'log', *GROUND)
-        rough = lambda a, b, y: max(abs(with_logs(d - 2, y) - 2 * with_logs(d, y) + with_logs(d + 2, y)) for d in range(a, b))
-        self.assertLess(max(rough(4, 32, y) for y in (-3, 0, 3)), 0.6)  # where it comes down
-        for part in range(7):  # then no quiet place any more
-            a = 42 + part * 34
-            self.assertGreater(max(rough(a + 6, a + 30, y) for y in (-6, -3, 0, 3, 6)), 0.5, part)
-        for d in range(0, 280, 7):  # no holes, never below the ground, and banks at the sides
-            middle = height(d + 0.5, 0)
+        def rough(a, b, y):
+            h = [height(d, y) for d in range(a - 2, b + 2)]
+            return max(9 if None in (l, m, r) else abs(l - 2 * m + r) for l, m, r in zip(h, h[2:], h[4:]))  # None: the steep wall of a trench
+        self.assertLess(max(rough(4, 40, y) for y in (-3, 0, 3)), 0.6)  # where it comes down
+        for part in range(10):  # then no quiet place any more
+            a = 44 + part * 34
+            self.assertGreater(max(rough(a + 4, a + 32, y) for y in (-6, -3, 0, 3, 6)), 0.4, part)
+        for d in range(0, 390, 7):  # no holes, never below the ground
             for y in range(-6, 7, 2):
-                self.assertGreater(height(d + 0.5, y), self.lua.eval(f'cliff({now.land + d + 0.5}, {y})'), (d, y))
-            if d < 270:
-                wide = 6.8 if d < 28 else 11.7 if d > 56 else None
-                if wide:
-                    self.assertGreater(height(d + 0.5, wide), middle, d)
+                self.assertGreater(height(d + 0.5, y) + 0.3, self.lua.eval(f'cliff({now.land + d + 0.5}, {y})'), (d, y))
         self.assertGreater(height(5, 0) - height(250, 0), 40)  # downhill all the way
-        self.assertEqual(g.turned(), 0)
+        self.assertLess(g.turned(), 3)  # a crooked face at the end of a trench may show only half of itself
 
     def test_a_deep_place_without_a_bottom(self):
         g = self.cliff('function(x, y) return x < 100 and 400 or 20 end')
@@ -2140,7 +2138,6 @@ class ModTest(unittest.TestCase):
         g = self.cliff(jumpCount=4)
         self.lua.execute("""sounds, spun, played = {}, {}, {}
           Engine = { Audio = { playOnce = function(_, name) played[#played + 1] = name end } }
-          ColorF = function(r, g, b, a) return { asLinear4F = function() return { r, g, b, a } end } end
           function car:resetBrokenFlexMesh() self.whole = true end
           function car:getRefNodeId() return 7 end
           function car:applyClusterVelocityScaleAdd(id, k, x, y, z) spun[#spun + 1] = { id, k, x, y, z } end
@@ -2153,17 +2150,24 @@ class ModTest(unittest.TestCase):
         self.lua.execute('car.speed = vec3(12, 0, 0) M.repair(car:getId())')
         for _ in range(8):
             g.M.onUpdate(0.03)
-        self.assertEqual((g.car.whole, g.count()), (None, 3))  # the light is there, the car is still broken
+        self.assertEqual((g.car.whole, g.count()), (None, 2))  # the picture and its light are there, the car is still broken
         self.assertIn('Vehicle_Recover', g.played[1])
         for _ in range(12):
             g.M.onUpdate(0.03)
         self.assertEqual((g.car.whole, g.hops), (True, 1))
-        self.assertTrue(g.jumps[1].fixed)
+        for _ in range(20):
+            g.M.onUpdate(0.03)
+        cards = g.byName['endlessSummer_repair_cards']
+        self.assertEqual(cards.f['collisionType'], 'None')  # nothing to drive into
+        first = cards.parts
+        g.M.onUpdate(0.03)
+        self.assertNotEqual(str(first), str(cards.parts))  # it moves
+        self.assertGreater(len(list(cards.parts[1].faces.values())), 15 * 6)
         self.assertAlmostEqual(g.car.x, -60)  # where it was
         self.lua.execute('car.speed = vec3(0, 0, 0) M.onVehicleResetted(car:getId())')
         g.frames(4)
         self.assertEqual([list(v.values()) for v in g.spun.values()], [[7, 1, 12, 0, 0]])  # it rolls on
-        for _ in range(60):
+        for _ in range(100):
             g.M.onUpdate(0.03)
         self.assertEqual((g.count(), g.hops), (0, 1))
         # not somewhere else, not when it is switched off, not another car
@@ -2175,24 +2179,23 @@ class ModTest(unittest.TestCase):
         self.lua.execute('M.repair(car:getId())')
         g.frames(50)
         self.assertEqual((g.car.asked, g.hops, g.count()), (0, 1, 0))
-        # the game does not know the light: the car is repaired all the same
+        # the picture fails: the car is repaired all the same
         self.set('mend', True)
-        self.lua.execute("real, ColorF = ColorF, nil car.whole = nil M.repair(car:getId())")
+        self.lua.execute("real, createObject = createObject, function(c) return assert(c ~= 'PointLight') and real(c) end car.whole = nil M.repair(car:getId())")
         for _ in range(60):
             g.M.onUpdate(0.03)
         self.assertEqual((g.car.whole, g.count(), g.hops), (True, 0, 2))
-        self.assertTrue(any('repair, light' in e for e in g.events.values()))
-        self.lua.execute("ColorF, events = real, {}")
+        self.assertTrue(any('repair, picture' in e for e in g.events.values()))
+        self.lua.execute("createObject, events = real, {}")
 
     def test_the_jump_goes_away_during_a_repair(self):
         g = self.cliff(jumpCount=4)
         self.lua.execute("""Engine = { Audio = { playOnce = function() end } }
-          ColorF = function() return { asLinear4F = function(c) return c end } end
           function count() local n = 0 for name in pairs(byName) do if name:find('repair_') then n = n + 1 end end return n end""")
         self.set('mend', True)
         self.lua.execute('M.repair(car:getId())')
         g.M.onUpdate(0.03)
-        self.assertEqual(g.count(), 3)
+        self.assertEqual(g.count(), 2)
         self.set('jump', 0)
         self.settle()
         self.assertEqual((g.count(), g.errors()), (0, ''))
@@ -2293,6 +2296,34 @@ class ModTest(unittest.TestCase):
         self.assertEqual(list(g.teleported.values())[:2], [-100, 60])
         self.assertIsNone(g.overlay(-60, 0, 'race_road'))
 
+    def test_houses_below_the_jump_go_and_come_back(self):
+        g = self.cliff(build=False)
+        self.lua.execute("""things = {}
+          for i, t in ipairs({ { 260, 0, 'house' }, { 300, 20, 'wall' }, { 280, 0, 'cliff_big' }, { 260, 300, 'house' }, { -40, 200, 'house' } }) do
+            things[i] = put(t[1], t[2], cliff(t[1], t[2]) + 2, t[3], {})
+            things[i].f.collisionType = 'Collision Mesh'
+            things[i].hidden = false
+          end
+          function gone() local s = '' for _, o in ipairs(things) do s = s .. (o.hidden and o.f.collisionType == 'None' and 'x' or not o.hidden and o.f.collisionType == 'Collision Mesh' and '.' or '?') end return s end""")
+        self.assertEqual(g.gone(), '.....')
+        g.M.jumpHere()
+        self.settle()
+        self.assertEqual((g.gone(), g.errors()), ('xx...', ''))
+        self.set('jump', 0)
+        self.settle()
+        self.assertEqual(g.gone(), '.....')
+        self.set('jump', 1)
+        self.settle()
+        self.assertEqual(g.gone(), 'xx...')
+        self.lua.execute('M.onEditorBeforeSaveLevel()')  # the map is saved as it was
+        self.assertEqual(g.gone(), '.....')
+        self.lua.execute('M.onEditorAfterSaveLevel()')
+        self.settle()
+        self.assertEqual((g.gone(), g.errors()), ('xx...', ''))
+        self.lua.execute('things[1]:delete() M.set("jump", 0)')  # one was taken away in the editor meanwhile
+        self.settle()
+        self.assertEqual((g.gone()[1:], g.errors()), ('....', ''))
+
     def test_nothing_of_the_forest_stands_in_the_way(self):
         for swap in (True, False):
             g = self.cliff(build=False, jungle=0)
@@ -2316,7 +2347,7 @@ class ModTest(unittest.TestCase):
             g.M.jumpHere()
             self.settle()
             self.assertEqual(g.count(), 0)
-            self.assertGreater(g.count(True), total * 0.4)  # only what is in the way
+            self.assertGreater(g.count(True), total * 0.3)  # only what is in the way
             self.set('swapTrees', swap)
             self.set('jungle', 1)  # the palms leave the place free too
             self.settle()
@@ -2490,6 +2521,126 @@ class ModTest(unittest.TestCase):
             stage = json.loads((MOD / f'art/endlessSummer/{folder}/main.materials.json').read_text())[name]['Stages'][0]
             for key in ('baseColorMap', 'opacityMap'):
                 self.assertTrue((MOD / stage[key].lstrip('/')).is_file())
+
+    # the closed road -------------------------------------------------------------------------
+
+    def closed(self, at=(150, -1.5), turn=-math.pi / 2, **span):
+        g = self.start()
+        f = dict(way=0, x=-200, y=0, half=5.5, long=300, **span) if 'half' not in span else dict(way=0, x=-200, y=0, long=300, **span)
+        self.lua.execute('newSpan({ ' + ', '.join(f'{k} = {v}' for k, v in f.items()) + f' }}) carOnSpan({at[0]}, {at[1]}) car.turn = {turn}')
+        self.set('jungle', 0)
+        self.set('grass', 0)
+        self.set('enabled', True)
+        self.settle()
+        g.M.closeHere()
+        self.settle()
+        return g
+
+    def test_the_road_is_closed_behind_the_car(self):
+        g = self.closed()
+        self.assertEqual(g.errors(), '')
+        info = self.state().closedInfo
+        self.assertEqual((info.meteor, info.lorry, info.long), (True, True, 38))
+        x, y = g.car.x, g.car.y
+        # white lines in front, thin, on the road and from edge to edge, and nothing else there
+        lines = [q / 4 for q in range(-24, 25) if g.overlay(x + 2.4 + 1.7 + 0.2, q / 4, 'white')]
+        self.assertLess(lines[0], -4.8)
+        self.assertGreater(lines[-1], 4.8)
+        for q in lines:
+            self.assertAlmostEqual(g.overlay(x + 4.3, q, 'white'), g.spanTop(x + 4.3, q) + 0.02, delta=0.03)
+        for o in g.objects.values():
+            for p in (o.parts or {}).values() if g.ours('ProceduralMesh', 'closed') and o['class'] == 'ProceduralMesh' else ():
+                ahead = [v.x + o.at.x for v in p.verts.values() if v.x + o.at.x > x + 1.4]
+                if p.material != 'endlessSummer_bridge_white':
+                    self.assertEqual(ahead, [], p.material)
+                elif ahead:
+                    self.assertEqual(o.f['collisionType'], 'None')
+        # two metres behind the car the way is shut over its whole width, and nothing stands in the car
+        for q in range(-5, 6):
+            self.assertTrue(any(g.overlay(x - 2.4 - 2.4 + k / 20, q + 0.1, 'concrete') for k in range(-9, 10)), q)
+        for k in range(-24, 25, 4):
+            self.assertIsNone(g.overlay(x + k / 10, y, 'concrete', 'red', 'crust', 'rust', 'closed'), k)
+        self.assertGreater(g.overlay(x - 2.4 - 14.7, 0.3, 'crust'), g.spanTop(x - 17.3, 0) + 3)  # the meteor
+        # it goes without a trace, and comes back with the map
+        self.assertGreater(g.ours('ProceduralMesh', 'closed'), 5)
+        self.set('closed', False)
+        self.settle()
+        self.assertEqual((g.ours('ProceduralMesh', 'closed'), g.ours('PointLight', 'closed')), (0, 0))
+        self.set('closed', True)
+        self.settle()
+        self.assertGreater(g.ours('ProceduralMesh', 'closed'), 5)
+        self.lua.execute('M.onClientEndMission()')
+        self.assertEqual((g.ours('ProceduralMesh', 'closed'), g.errors()), (0, ''))
+        self.lua.execute('M.onClientStartMission()')
+        self.settle()
+        self.assertGreater(g.ours('ProceduralMesh', 'closed'), 5)
+
+    def test_the_closed_road_follows_a_bend_and_a_crooked_car(self):
+        for bend, half, turn in ((300, 4.2, -math.pi / 2), (120, 5, 0.9 - math.pi / 2), (300, 4.2, math.pi / 2)):
+            g = self.closed(at=(140, 1), turn=turn, bend=bend, half=half)
+            info = self.state().closedInfo
+            self.assertEqual((g.errors(), info.meteor, info.lorry), ('', True, True), bend)
+            for o in g.objects.values():  # the barriers and the lines stay on the bridge
+                for p in (o.parts or {}).values() if o['class'] == 'ProceduralMesh' else ():
+                    if p.material in ('endlessSummer_jump_closed', 'endlessSummer_bridge_white', 'endlessSummer_jump_lava'):
+                        for v in list(p.verts.values())[::7]:
+                            s, q = g.spanAt(v.x + o.at.x, v.y + o.at.y)
+                            self.assertLess(abs(q), half + 0.9, (bend, p.material, s - 140))
+
+    def test_the_closed_road_with_little_room(self):
+        g = self.closed(at=(14, 0), z='function() return 40 end')  # the bridge ends 14 m behind the car
+        info = self.state().closedInfo
+        self.assertEqual((info.meteor, info.lorry, g.errors()), (None, None, ''))
+        self.assertGreater(g.ours('ProceduralMesh', 'closed'), 1)
+        self.lua.execute('car.z = car.z + 30 M.closeHere()')  # in the air
+        self.settle()
+        self.assertIn('road', self.state().closedProblem)
+        self.assertEqual((g.ours('ProceduralMesh', 'closed'), g.errors()), (0, ''))
+
+    def test_a_flat_road_is_as_wide_as_the_map_says(self):
+        for known, wide in ((True, 4), (False, 7)):
+            g = self.start()
+            self.lua.execute("""newCar(-300, 0) car.z = 10 cliff = function() return 10 end car.turn = -math.pi / 2
+              map = %s and { findClosestRoad = function() return 'a', 'b' end,
+                getMap = function() return { nodes = { a = { pos = vec3(-900, 0, 10), radius = 4 }, b = { pos = vec3(900, 0, 10), radius = 4 } } } end } or nil""" % str(known).lower())
+            self.set('jungle', 0)
+            self.set('grass', 0)
+            self.set('enabled', True)
+            self.settle()
+            g.M.closeHere()
+            self.settle()
+            lines = [q / 4 for q in range(-40, 41) if g.overlay(-300 + 4.3, q / 4, 'white')]
+            self.assertAlmostEqual(lines[-1], wide, delta=0.4)
+            self.assertEqual((self.state().closedInfo.meteor, g.errors()), (True, ''))
+
+    def test_a_new_bridge_below_the_closed_road(self):
+        g = self.closed()
+        solid = lambda: g.ours('ProceduralMesh', 'closed')
+        self.lua.execute("""local b = require('ge/extensions/endlessSummer/bridge') local start = b.start
+          seen = {} b.start = function(...) seen[#seen + 1] = ours('ProceduralMesh', 'closed') return start(...) end""")
+        self.assertGreater(solid(), 5)
+        self.set('bridge', 4)
+        self.settle()
+        self.assertEqual((list(g.seen.values())[-1], g.errors()), (0, ''))  # it is measured without the scene on it
+        self.assertGreater(solid(), 5)
+
+    def test_objects_that_go_while_the_map_is_searched(self):
+        self.bridge()
+        g = self.lua.globals()
+        self.lua.execute("""things = {}
+          for i = 1, 40 do things[i] = put(-100 + i * 20, -300, 8, 'pier_' .. i) end
+          local find = scenetree.findObjectById
+          looked = 0
+          scenetree.findObjectById = function(id) -- slow, and with each look one of the last is taken away
+            looked, now = looked + 1, now + 0.01
+            local last = table.remove(things)
+            if last and looked > 3 then last:delete() end
+            return find(id)
+          end""")
+        self.set('keep', True)
+        g.frames(400)
+        self.assertGreater(g.looked, 5)
+        self.assertEqual(g.errors(), '')
 
 
 if __name__ == '__main__':

@@ -12,6 +12,7 @@
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
 --   bridge   one bridge, chosen by the player, gets a new design (endlessSummer/bridge.lua)
+--   closed   the road behind the car is closed by a meteor, with start lines in front (endlessSummer/closed.lua)
 --   leaves   only in autumn: leaves fall round the camera (endlessSummer/leaves.lua)
 -- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
 -- (endlessSummer/autumn.lua) and the sun low.
@@ -22,6 +23,7 @@
 local util = require('ge/extensions/endlessSummer/util')
 local autumn = require('ge/extensions/endlessSummer/autumn')
 local bridge = require('ge/extensions/endlessSummer/bridge')
+local closed = require('ge/extensions/endlessSummer/closed')
 local jump = require('ge/extensions/endlessSummer/jump')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local leaves = require('ge/extensions/endlessSummer/leaves')
@@ -38,7 +40,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.8'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '1.9'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -63,6 +65,7 @@ local DEFAULTS = {
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
   bridge = 0,       -- the bridge the player chose: 0 as it is, else a number in DESIGNS of bridge.lua
+  closed = false,   -- the closed road behind the place the player chose, and the start lines (endlessSummer/closed.lua)
   jump = 0,         -- the big jump at the place the player chose: 0 none, 1 over trains, 2 over lorries (endlessSummer/jump.lua)
   jumpCount = 6,    -- over how many
   slow = 2,         -- slow motion in the air: 0 none, 1 half the speed, 2 a quarter, 3 an eighth
@@ -897,8 +900,28 @@ function leap.key()
   local at = jumpSpot()
   return settings.jump > 0 and at and string.format('%d %d %s %.2f %.2f %.2f %.4f %.4f', settings.jump, settings.jumpCount, tostring(settings.ring), at[1], at[2], at[3], at[4], at[5])
 end
-function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring, settings.mend) end
+function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring) end
 function leap.revert(leaving) jump.stop(leaving) end
+
+-- the closed road ------------------------------------------------------------------------------
+
+local block = {}
+
+-- Where the car stood on this map, which way it looked and half its length, { x, y, z, tx, ty, half }, or nil
+local function closedSpot()
+  local at = settings.closures[getMissionFilename()]
+  if type(at) ~= 'table' then return nil end
+  for i = 1, 6 do if not tonumber(at[i]) then return nil end end
+  return at
+end
+
+function block.key()
+  local at = closedSpot()
+  -- with another bridge below it, it is measured again
+  return settings.closed and at and string.format('%.2f %.2f %.2f %.4f %.4f %.2f ', unpack(at)) .. tostring(span.key())
+end
+function block.apply() closed.start(closedSpot()) end
+function block.revert(leaving) closed.stop(leaving) end
 
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 -- autumn: its label in autumn
@@ -907,6 +930,7 @@ local PARTS = {
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'water', part = waters, label = 'Water', settings = { water = true } },
   { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true } }, -- before the trees, so none grows into a tower
+  { name = 'closed', part = block, label = 'Closed road', settings = { closed = true, bridge = true } }, -- after the bridge it stands on
   { name = 'jump', part = leap, label = 'Jump', settings = { jump = true, jumpCount = true, ring = true } }, -- the same
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
@@ -931,6 +955,7 @@ local function sendState()
   local state = { version = VERSION, counts = counts, error = lastError, hidden = hidden, grounds = grounds, level = levelLoaded(), steps = steps,
     needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
     bridgeInfo = bridge.info, bridgeProblem = bridge.problem, jumpInfo = jump.info, jumpProblem = jump.problem, jumpBusy = jump.busy, jumpPlace = levelLoaded() and jumpSpot() ~= nil,
+    closedInfo = closed.info, closedProblem = closed.problem, closedBusy = closed.busy, closedPlace = levelLoaded() and closedSpot() ~= nil,
     placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
@@ -996,6 +1021,9 @@ local function nextPart()
   change.part = p
   if p then
     switchOff(p) -- its older look, when only a setting changed
+    if p.name == 'bridge' then -- the bridge is measured with nothing standing on it
+      for _, other in ipairs(PARTS) do if other.name == 'closed' then switchOff(other) end end
+    end
     -- marked active even when it fails half way, so switching off still cleans up
     active[p.name] = p.part.key()
     attempt(p.name, p.part.apply)
@@ -1088,6 +1116,7 @@ local function loadSettings()
   end
   for key in pairs(HIGHEST) do settings[key] = clampLevel(key, settings[key]) end
   settings.bridges = type(file.bridges) == 'table' and file.bridges or {} -- level -> spot on its bridge
+  settings.closures = type(file.closures) == 'table' and file.closures or {} -- level -> spot and way of the car in front of the closed road
   settings.jumps = type(file.jumps) == 'table' and file.jumps or {} -- level -> spot and way of its jump
 end
 
@@ -1130,6 +1159,28 @@ function M.jumpHere()
     if part.name == 'jump' then switchOff(part) end -- also the same place gets another try
   end
   M.set('jump', math.max(1, settings.jump))
+end
+
+-- The button "Close the road behind me"
+function M.closeHere()
+  local car = levelLoaded() and be:getPlayerVehicle(0)
+  if not car then
+    closed.problem = closed.NONE
+    return sendState()
+  end
+  local p, d = car:getPosition(), car:getDirectionVector()
+  local l = math.sqrt(d.x * d.x + d.y * d.y)
+  if closed.busy or l < 0.1 then return end
+  local ok, long = pcall(function() return car:getInitialLength() end)
+  local half = math.max(1.5, math.min(6, (ok and tonumber(long) or 4.8) / 2))
+  -- the place of a car is not always its middle
+  local fine, x, y = pcall(function() return car:getSpawnWorldOOBBCenterXYZ() end)
+  if not fine or not x or (x - p.x) ^ 2 + (y - p.y) ^ 2 > 16 then x, y = p.x, p.y end
+  settings.closures[getMissionFilename()] = { x, y, p.z, d.x / l, d.y / l, half }
+  for _, part in ipairs(PARTS) do
+    if part.name == 'closed' then switchOff(part) end -- also the same place gets another try
+  end
+  M.set('closed', true)
 end
 
 -- The button "Car to the start"
@@ -1205,6 +1256,7 @@ function M.report()
   local j = jump.info
   log('I', TAG, 'jump: ' .. (j and string.format('%d x kind %d, gap %d m, %d km/h, run-up %d m, %d m above the ground, then %d m of hard ground, %d m down, best %s', settings.jumpCount, settings.jump, j.gap, j.speed, j.run, j.high, j.long, j.down, tostring(j.best))
     or jump.problem or jumpSpot() and 'a place is chosen' or 'none'))
+  log('I', TAG, 'closed road: ' .. (closed.info and string.format('%d m behind the car', closed.info.long) or closed.problem or closedSpot() and 'a place is chosen' or 'none'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
@@ -1243,20 +1295,26 @@ function M.onPreRender(dtReal)
   end
 end
 
-local keepBroken, jumpBroken = false, false
+local keepBroken, jumpBroken, closedBroken = false, false, false
 
 function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
   if not listening then listen(dtReal) end
-  local working, loading = #plantQueue > 0 or bridge.busy or jump.busy or jungle.busy, jungle.loading
+  local working, loading = #plantQueue > 0 or bridge.busy or closed.busy or jump.busy or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
   elseif bridge.busy then
     local err = bridge.update()
     if err then
       lastError = 'bridge: ' .. err
+      log('E', TAG, lastError)
+    end
+  elseif closed.busy then
+    local err = closed.update()
+    if err then
+      lastError = 'closed road: ' .. err
       log('E', TAG, lastError)
     end
   elseif jump.busy and not (jump.waiting and jungle.busy) then
@@ -1278,8 +1336,9 @@ function M.onUpdate(dtReal)
   end
   if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
   if active.jump and not jumpBroken then jumpBroken = not attempt('jump', jump.watch, dtReal, settings.slow, settings.slowTime, settings.mend) end
-  if jump.changed then
-    jump.changed = false
+  if active.closed and not closedBroken then closedBroken = not attempt('closed road', closed.watch, dtReal) end
+  if jump.changed or closed.changed then
+    jump.changed, closed.changed = false, false
     sendState()
   end
   if settings.keep and not keepBroken and levelLoaded() then keepBroken = not attempt('placed bridges', placed.update, dtReal) end
@@ -1326,7 +1385,8 @@ function M.onClientEndMission()
   jungle.onLevelEnd()
   bridge.onLevelEnd()
   jump.onLevelEnd()
-  jumpBroken = false
+  closed.onLevelEnd()
+  jumpBroken, closedBroken = false, false
   placed.forgetLevel()
 end
 function M.onExtensionUnloaded()

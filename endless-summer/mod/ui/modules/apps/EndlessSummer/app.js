@@ -70,6 +70,9 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
       scope.jumpHere = function () {
         bngApi.engineLua('extensions.endlessSummer.jumpHere()')
       }
+      scope.closeHere = function () {
+        bngApi.engineLua('extensions.endlessSummer.closeHere()')
+      }
       scope.jumpStart = function () {
         bngApi.engineLua('extensions.endlessSummer.jumpStart()')
       }
@@ -88,7 +91,7 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
       scope.$on('EndlessSummerTracks', function (_, now) {
         scope.$evalAsync(function () { scope.t = now })
       })
-      // How far the jump went, or that the car is repaired, in big letters over the game. Not a part of the panel, so it also shows while that is hidden
+      // How far the jump went, in big letters over the game. Not a part of the panel, so it also shows while that is hidden
       var board = null, timer = null
       function wipe() {
         clearTimeout(timer)
@@ -99,14 +102,14 @@ angular.module('beamng.apps').directive('endlessSummer', [function () {
         wipe()
         if (jump.flying) return
         board = document.createElement('div')
-        board.className = 'endless-jump' + (jump.fixed ? ' fixed' : jump.landed ? '' : ' crash')
-        ;(jump.fixed ? [['b', 'REPAIRED'], ['span', 'Good as new']] : [['b', jump.metres + ' M'], ['span', (jump.landed ? (jump.record ? 'New record' : 'Landed') : 'Crash') + ', ' + jump.speed + ' km/h']]).forEach(function (line) {
+        board.className = 'endless-jump' + (jump.landed ? '' : ' crash')
+        ;[['b', jump.metres + ' M'], ['span', (jump.landed ? (jump.record ? 'New record' : 'Landed') : 'Crash') + ', ' + jump.speed + ' km/h']].forEach(function (line) {
           var part = document.createElement(line[0])
           part.textContent = line[1]
           board.appendChild(part)
         })
         document.body.appendChild(board)
-        timer = setTimeout(wipe, jump.fixed ? 2500 : 5000)
+        timer = setTimeout(wipe, 5000)
       })
       scope.$on('$destroy', wipe)
       bngApi.engineLua('extensions.endlessSummer.requestState()')

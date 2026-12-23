@@ -3,11 +3,11 @@
 -- A shape is put together from faces, boxes, beams and round bars, each in the list of its material. emit() hands the lists
 -- to the engine. More than some 20000 triangles in one object hang the game, so there are many small ones.
 
-local abs, cos, huge, pi, sin, sqrt = math.abs, math.cos, math.huge, math.pi, math.sin, math.sqrt
+local abs, cos, floor, huge, max, pi, sin, sqrt = math.abs, math.cos, math.floor, math.huge, math.max, math.pi, math.sin, math.sqrt
 
 local M = {}
 
-local FULL = 6000 -- triangles of one mesh
+local FULL = 6000 -- triangles of one mesh. A part of 1000 more at once is still far from what hangs the game
 
 M.SPOT = { 0.3, 0.5 } -- of the picture of the stone, without joints. A plain colour does not care.
 local SPOT = M.SPOT
@@ -17,7 +17,7 @@ local SPOT = M.SPOT
 function M.new(prefix, tiled, grain)
   grain = grain or {}
   local self, names = {}, {}
-  local parts, triangles, origin = {}, 0, nil
+  local parts, triangles, origin, soft, warp = {}, 0, nil, false, nil
 
   local function part(material)
     local p = parts[material]
@@ -30,7 +30,7 @@ function M.new(prefix, tiled, grain)
 
   -- Points are { x, y, z }. A face has four corners in a row round it, uv is { u, v } for each. It looks where (ox, oy, oz) points.
   -- The engine wants the corners clockwise, seen from the side that shows. na to nd: a normal for each corner, for a face that is part of something round.
-  local function quad(p, a, b, c, d, ua, ub, uc, ud, ox, oy, oz, na, nb, nc, nd)
+  local function face(p, a, b, c, d, ua, ub, uc, ud, ox, oy, oz, na, nb, nc, nd)
     local e1x, e1y, e1z, e2x, e2y, e2z = c[1] - a[1], c[2] - a[2], c[3] - a[3], d[1] - b[1], d[2] - b[2], d[3] - b[3]
     local nx, ny, nz = e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x
     local size = sqrt(nx * nx + ny * ny + nz * nz)
@@ -38,6 +38,9 @@ function M.new(prefix, tiled, grain)
     if nx * ox + ny * oy + nz * oz > 0 then b, d, ub, ud, nb, nd = d, b, ud, ub, nd, nb else size = -size end
     local v, u, n, f = p.verts, p.uvs, p.normals, p.faces
     local i, k = #v, #n
+    if na then -- a steep face with a corner that looks away from it would be dark: it is flat
+      for _, q in ipairs({ na, nb, nc, nd }) do if (q[1] * nx + q[2] * ny + q[3] * nz) / size < 0.05 then na = nil break end end
+    end
     if na then
       for _, q in ipairs({ na, nb, nc, nd }) do n[#n + 1] = { x = q[1], y = q[2], z = q[3] } end
     else
@@ -47,6 +50,48 @@ function M.new(prefix, tiled, grain)
     for _, q in ipairs({ ua, ub, uc, ud }) do u[#u + 1] = { u = q[1], v = q[2] } end
     for _, q in ipairs({ 0, 1, 2, 0, 2, 3 }) do f[#f + 1] = { v = i + q, u = i + q, n = na and k + q or k } end
     triangles = triangles + 2
+  end
+
+  -- A triangle that looks up, each corner { point, uv, normal }
+  function self.tri(p, a, b, c)
+    if (b[1][1] - a[1][1]) * (c[1][2] - a[1][2]) - (b[1][2] - a[1][2]) * (c[1][1] - a[1][1]) > 0 then b, c = c, b end
+    local i = #p.verts
+    local ux, uy, uz, vx, vy, vz = c[1][1] - a[1][1], c[1][2] - a[1][2], c[1][3] - a[1][3], b[1][1] - a[1][1], b[1][2] - a[1][2], b[1][3] - a[1][3]
+    local nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    local size = max(1e-9, sqrt(nx * nx + ny * ny + nz * nz))
+    for k, q in ipairs({ a, b, c }) do
+      local m = q[3]
+      if (m[1] * nx + m[2] * ny + m[3] * nz) / size < 0.05 then m = { nx / size, ny / size, nz / size } end
+      p.verts[i + k] = { x = q[1][1] - origin[1], y = q[1][2] - origin[2], z = q[1][3] - origin[3] }
+      p.normals[#p.normals + 1] = { x = m[1], y = m[2], z = m[3] }
+      p.uvs[#p.uvs + 1] = { u = q[2][1], v = q[2][2] }
+      p.faces[#p.faces + 1] = { v = i + k - 1, u = #p.uvs - 1, n = #p.normals - 1 }
+    end
+    triangles = triangles + 1
+  end
+
+  local function quad(p, a, b, c, d, ua, ub, uc, ud, ox, oy, oz, na, nb, nc, nd)
+    if not warp then return face(p, a, b, c, d, ua, ub, uc, ud, ox, oy, oz, na, nb, nc, nd) end
+    local v = warp({ ox, oy, oz }, true)
+    face(p, warp(a), warp(b), warp(c), warp(d), ua, ub, uc, ud, v[1], v[2], v[3], na and warp(na, true), na and warp(nb, true), na and warp(nc, true), na and warp(nd, true))
+  end
+
+  -- Everything from now on is turned about a level axis across the frame, through the point `along` metres ahead at the height z.
+  -- angle: how far its front goes up. Without a frame it is over
+  function self.tilt(f, along, z, angle)
+    if not f then
+      warp = nil
+      return
+    end
+    local x, y, c, s = f.x + f.tx * along, f.y + f.ty * along, cos(angle), sin(angle)
+    warp = function(q, way)
+      local dx, dy, dz = q[1] - (way and 0 or x), q[2] - (way and 0 or y), q[3] - (way and 0 or z)
+      local ahead, side = dx * f.tx + dy * f.ty, dx * f.nx + dy * f.ny
+      local a, h = ahead * c - dz * s, ahead * s + dz * c
+      local r = { f.tx * a + f.nx * side, f.ty * a + f.ny * side, h }
+      if not way then r[1], r[2], r[3] = r[1] + x, r[2] + y, r[3] + z end
+      return r
+    end
   end
 
   -- Four sides between two rings of four corners { left front, right front, right back, left back }. The faces look away from the middle.
@@ -109,6 +154,30 @@ function M.new(prefix, tiled, grain)
     hull(p, around(a), around(b), ends, true)
   end
 
+  -- A body from `a` to `b` with the outline { across, up }, a list of corners that goes once round it, open below
+  local function bar(p, a, b, outline)
+    local dx, dy = b[1] - a[1], b[2] - a[2]
+    local l = sqrt(dx * dx + dy * dy)
+    if l < 0.01 then return end
+    local sx, sy, tile = -dy / l, dx / l, tiled[p.material] or 4
+    local function at(q, o) return { q[1] + sx * o[1], q[2] + sy * o[1], q[3] + o[2] } end
+    local round_, mid = 0, 0
+    for _, o in ipairs(outline) do mid = mid + o[2] / #outline end
+    for i = 2, #outline do
+      local o, q = outline[i - 1], outline[i]
+      local far = sqrt((o[1] - q[1]) ^ 2 + (o[2] - q[2]) ^ 2)
+      local out, up = (o[1] + q[1]) / 2, (o[2] + q[2]) / 2 - mid
+      quad(p, at(a, o), at(b, o), at(b, q), at(a, q), { 0, round_ / tile }, { l / tile, round_ / tile }, { l / tile, (round_ + far) / tile }, { 0, (round_ + far) / tile }, sx * out, sy * out, up)
+      round_ = round_ + far
+    end
+    for i = 1, floor(#outline / 2) - 1 do -- its ends, for an outline that is the same on both sides
+      local o1, o2, o3, o4 = outline[i], outline[#outline + 1 - i], outline[#outline - i], outline[i + 1]
+      local function uv(o) return { o[1] / tile, o[2] / tile } end
+      quad(p, at(a, o1), at(a, o2), at(a, o3), at(a, o4), uv(o1), uv(o2), uv(o3), uv(o4), -dx, -dy, 0)
+      quad(p, at(b, o1), at(b, o2), at(b, o3), at(b, o4), uv(o1), uv(o2), uv(o3), uv(o4), dx, dy, 0)
+    end
+  end
+
   -- A round bar through points, `r` its radius or one for each point. (sx, sy) is level and across the whole bar.
   -- long: a picture runs along it, the one of a beam
   local function tube(p, points, r, sides, sx, sy, long)
@@ -124,6 +193,10 @@ function M.new(prefix, tiled, grain)
         local c, s = cos(2 * pi * k / sides), sin(2 * pi * k / sides)
         local nx, ny, nz = sx * c + ux * s, sy * c + uy * s, uz * s
         rings[i][k] = { q[1] + nx * radius, q[2] + ny * radius, q[3] + nz * radius, nx, ny, nz }
+        if warp then
+          local at, way = warp(rings[i][k]), warp({ nx, ny, nz }, true)
+          rings[i][k] = { at[1], at[2], at[3], way[1], way[2], way[3] }
+        end
       end
     end
     local v, n = p.verts, p.normals
@@ -138,7 +211,7 @@ function M.new(prefix, tiled, grain)
           local u0, u1, v0, v1 = far * (i - 2), far * (i - 1), k / sides, (k + 1) / sides
           ua, ub, uc, ud = { u0, v0 }, { u0, v1 }, { u1, v1 }, { u1, v0 }
         end
-        quad(p, a, b, c, d, ua, ub, uc, ud, a[4] + c[4], a[5] + c[5], a[6] + c[6])
+        face(p, a, b, c, d, ua, ub, uc, ud, a[4] + c[4], a[5] + c[5], a[6] + c[6])
         if #v > at then -- round, not with edges: a normal of its own for each corner
           n[first + 1] = nil
           for j = at + 1, #v do
@@ -155,24 +228,76 @@ function M.new(prefix, tiled, grain)
     end
   end
 
-  -- Hands what is built so far to the engine
-  local function emit(all)
-    if triangles == 0 or not all and triangles < FULL then return end
+  -- What is built so far, for the engine
+  local function lists()
     local list = {}
     for _, p in pairs(parts) do if #p.faces > 0 then list[#list + 1] = p end end
     table.sort(list, function(a, b) return a.material < b.material end)
+    parts, triangles = {}, 0
+    return list
+  end
+
+  -- Hands it over
+  local function emit(all)
+    if triangles == 0 or not all and triangles < FULL then return end
+    local list = lists()
     local name = prefix .. #names + 1
     local old = scenetree.findObject(name)
     if old then old:delete() end
     local obj = createObject('ProceduralMesh')
     obj.canSave = false
     obj:registerObject(name)
+    if soft then obj:setField('collisionType', 0, 'None') end
     scenetree.MissionGroup:addObject(obj)
     names[#names + 1] = name
     obj:createMesh({ list })
     obj:setPosition(vec3(origin[1], origin[2], origin[3]))
-    parts, triangles = {}, 0
     coroutine.yield()
+  end
+
+  -- The same into a mesh that is there: it shows this instead of what it showed before. For what moves
+  function self.into(obj)
+    if triangles == 0 then return end
+    obj:createMesh({ lists() })
+    obj:setPosition(vec3(origin[1], origin[2], origin[3]))
+  end
+
+  -- A lump with six sides or more, half of it in the ground. along, off, z: the middle, r: its radius. rand(a, b): a number between them
+  local STONE = { { 0.95, -0.55 }, { 1.05, 0.05 }, { 0.72, 0.52 }, { 0.2, 0.7 } }
+  local function stone(p, f, off, along, z, r, rand, sides)
+    sides = sides or 6
+    local turn, tile, at = rand(0, 6), tiled[p.material] or 5, {}
+    for i, o in ipairs(STONE) do
+      at[i] = {}
+      for k = 0, sides - 1 do
+        local a, far = turn + 2 * pi * (k + 0.25 * (i % 2)) / sides, r * o[1] * rand(0.8, 1.2)
+        at[i][k] = point(f, off + far * cos(a), along + far * sin(a), z + r * (o[2] + rand(-0.08, 0.08)))
+      end
+    end
+    local mid = point(f, off, along, z)
+    for i = 2, #STONE do
+      for k = 0, sides - 1 do
+        local m = (k + 1) % sides
+        local a, b, c, d = at[i - 1][k], at[i - 1][m], at[i][m], at[i][k]
+        local u0, u1 = (k + turn) * r / tile, (k + 1 + turn) * r / tile
+        quad(p, a, b, c, d, { u0, a[3] / tile }, { u1, b[3] / tile }, { u1, c[3] / tile }, { u0, d[3] / tile },
+          (a[1] + c[1]) / 2 - mid[1], (a[2] + c[2]) / 2 - mid[2], (a[3] + c[3]) / 2 - mid[3] + (i == #STONE and r or 0))
+      end
+    end
+    local c = at[#STONE]
+    for k = 1, sides - 3, 2 do quad(p, c[0], c[k], c[k + 1], c[(k + 2) % sides], { 0, 0 }, { 0.05, 0 }, { 0.05, 0.05 }, { 0, 0.05 }, 0, 0, 1) end
+  end
+
+  -- A picture that stands in the air: its middle, the ways to its right and up { x, y, z }, half its size, its cell { left, top, right, bottom }
+  -- from 0 to 1, and how far it is turned. It looks to where right x up points
+  local function card(p, mid, right, up, w, h, cell, turn)
+    local c, s = cos(turn or 0), sin(turn or 0)
+    local function corner(i, k)
+      local x, y = i * w * c - k * h * s, i * w * s + k * h * c
+      return { mid[1] + right[1] * x + up[1] * y, mid[2] + right[2] * x + up[2] * y, mid[3] + right[3] * x + up[3] * y }
+    end
+    quad(p, corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), { cell[1], cell[4] }, { cell[3], cell[4] }, { cell[3], cell[2] }, { cell[1], cell[2] },
+      right[2] * up[3] - right[3] * up[2], right[3] * up[1] - right[1] * up[3], right[1] * up[2] - right[2] * up[1])
   end
 
   -- A round thing from its outline: { radius, height } from below, `size` times as big
@@ -207,6 +332,12 @@ function M.new(prefix, tiled, grain)
     origin = p
   end
   function self.origin() return origin end
+  function self.names() return names end
+  -- What is built from now on is only to be seen, a car drives through it. Hands over what came before
+  function self.soft(on)
+    emit(true)
+    soft = on
+  end
   function self.count() return #names end
 
   -- Takes everything away. What was solid stays solid until be:reloadCollision(). Returns whether there was anything
@@ -216,11 +347,12 @@ function M.new(prefix, tiled, grain)
       local obj = scenetree.findObject(name)
       if obj then obj:delete() end
     end
-    names, parts, triangles, origin = {}, {}, 0, nil
+    names, parts, triangles, origin, soft, warp = {}, {}, 0, nil, false, nil
     return stood
   end
 
-  self.part, self.quad, self.hull, self.point, self.ring, self.box, self.beam, self.tube, self.turned, self.flag, self.emit = part, quad, hull, point, ring, box, beam, tube, turned, flag, emit
+  self.part, self.quad, self.hull, self.point, self.ring, self.box, self.beam, self.tube, self.turned, self.flag, self.bar, self.stone, self.card, self.emit =
+    part, quad, hull, point, ring, box, beam, tube, turned, flag, bar, stone, card, emit
   return self
 end
 

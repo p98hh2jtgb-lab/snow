@@ -244,8 +244,10 @@ end
 
 local function lorry(f, i, z, ground)
   local shift = ({ -1.5, 1.5, 0 })[i % 3 + 1]
-  viaduct(f, shift - 11, shift + 11, z + 0.2, 3.3, ground)
-  level(s.part(STONE), f, shift - 11, shift + 11, 3.3, z)
+  if ground then
+    viaduct(f, shift - 11, shift + 11, z + 0.2, 3.3, ground)
+    level(s.part(STONE), f, shift - 11, shift + 11, 3.3, z)
+  end
   local iron, white = s.part(IRON), s.part(WHITE)
   local trailer = shift - 1.6
   container(f, trailer, z + 1.32, BOXES[(i - 1) % #BOXES + 1])
@@ -254,6 +256,16 @@ local function lorry(f, i, z, ground)
   for _, way in ipairs({ -1, 1 }) do
     for _, a in ipairs({ -4.9, -3.6, -2.3, 3.7, 5.0, 8.75 }) do wheel(f, 0.86, way, trailer + a, z, 0.52, a == 8.75 and 0.28 or 0.36) end
     s.box(iron, f, 1.05 * way, trailer + 1.2, z + 0.45, z + 0.95, 0.12, 3.4, 3)
+  end
+  if not ground then -- it lies about, so one sees it from below
+    s.box(iron, f, 0, trailer, z + 1.2, z + 1.34, 2.4, 12.1, 3)
+    for _, way in ipairs({ -1, 1 }) do s.box(iron, f, 0.5 * way, trailer, z + 0.62, z + 0.96, 0.18, 12, 3) end
+    for _, c in ipairs({ -4.9, -3.6, -2.3, 3.7, 5.0, 8.75 }) do
+      s.box(iron, f, 0, trailer + c, z + 0.4, z + 0.66, 1.76, 0.2, 3)
+      for _, way in ipairs({ -1, 1 }) do -- the inner side of a wheel
+        s.tube(iron, { s.point(f, 0.84 * way, trailer + c, z + 0.52), s.point(f, 0.87 * way, trailer + c, z + 0.52) }, { 0.06, 0.52 }, 9, f.tx, f.ty)
+      end
+    end
   end
   local a, b = trailer + 7.0, trailer + 9.5
   s.box(iron, f, 0, trailer + 6.4, z + 0.6, z + 0.95, 1.0, 5.6, 3)
@@ -267,6 +279,7 @@ local function lorry(f, i, z, ground)
 end
 
 -- shapes: see mesh.lua. what: 1 trains, 2 lorries. i: its number. f: a frame { x, y, tx, ty, nx, ny } in the middle, tx, ty = the way it points
+-- ground(x, y): height of what is below, for the viaduct. A lorry without it stands on nothing
 function M.build(shapes, what, i, f, z, ground)
   s = shapes;
   (what == 2 and lorry or train)(f, i, z, ground)

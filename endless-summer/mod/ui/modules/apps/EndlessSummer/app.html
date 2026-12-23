@@ -75,7 +75,6 @@
     .endless-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
     .endless-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #c9f06a; }
     .endless-jump.crash span { color: #ff8a66; }
-    .endless-jump.fixed b { font-size: 10vh; color: #6dff8f; }
     @keyframes es-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
     .endless-summer .steps .off { color: #ffb4a0; }
@@ -110,6 +109,14 @@
       </div>
 
       <div ng-switch-when="bridges">
+        <h4>Road closed behind me</h4>
+        <div class="bad" ng-if="s.closedProblem">{{ s.closedProblem }}</div>
+        <div class="pair">
+          <button class="wide main" ng-click="closeHere()" ng-disabled="!s.enabled || s.closedBusy">{{ s.closedBusy ? 'Closing the road…' : 'Close it here' }}</button>
+          <button class="wide" ng-if="s.closed && s.closedInfo" ng-click="set('closed', false)">Open again</button>
+        </div>
+        <p class="note" ng-if="!s.closedInfo && !s.closedBusy">Stop on the road first. White start lines in front of the car, barriers 2 m behind it, then a burning meteor.</p>
+        <p class="note" ng-if="s.closedInfo && !s.closedInfo.meteor">No room for the meteor: drive a little further from the end of the road and close it again.</p>
         <h4>The bridge under my car</h4>
         <div class="bad" ng-if="s.bridgeProblem">{{ s.bridgeProblem }}</div>
         <div class="grid">
