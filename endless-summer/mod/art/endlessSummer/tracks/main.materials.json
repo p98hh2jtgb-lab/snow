@@ -1,13 +1,34 @@
 {
-  "endlessSummer_tracks": {
+  "endlessSummer_track_print": {
     "class": "Material",
-    "name": "endlessSummer_tracks",
-    "mapTo": "endlessSummer_tracks",
+    "name": "endlessSummer_track_print",
+    "mapTo": "endlessSummer_track_print",
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/art/endlessSummer/tracks/es_tracks_b.color.png",
-        "opacityMap": "/art/endlessSummer/tracks/es_tracks_o.data.png",
+        "baseColorMap": "/art/endlessSummer/tracks/es_track_print_b.color.png",
+        "opacityMap": "/art/endlessSummer/tracks/es_track_print_o.data.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": true,
+    "translucentZWrite": true,
+    "castShadows": false,
+    "annotation": "NATURE"
+  },
+  "endlessSummer_track_long": {
+    "class": "Material",
+    "name": "endlessSummer_track_long",
+    "mapTo": "endlessSummer_track_long",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessSummer/tracks/es_track_long_b.color.png",
+        "opacityMap": "/art/endlessSummer/tracks/es_track_long_o.data.png",
         "roughnessFactor": 0.95,
         "metallicFactor": 0
       },

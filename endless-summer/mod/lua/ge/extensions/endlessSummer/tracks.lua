@@ -1,23 +1,24 @@
 -- Endless Summer, tyre tracks: the player's car presses a track into the green ground.
 --
--- The game leaves marks on asphalt only. Here the front and rear wheels draw DecalRoads, which lie on the terrain like
--- the map's own ones. The last point of a track moves along under its wheel in every frame, so it never falls behind.
--- A track is cut into short pieces, because the engine fits a whole piece to the ground again each time it changes.
--- The oldest pieces go when there are too many.
+-- The game leaves marks on asphalt only. Here the wheels print decals, the kind the world editor places by hand. The
+-- engine cuts one to the ground in the frame that first shows it, so a track ends under its wheel at any speed.
+-- (0.5 and 0.6 drew DecalRoads. The engine shows a road half a second after its last change, so one that grows all the
+-- time stays invisible until the car stops.)
+-- A print is as long as the tyre is wide. Four in a row become one long decal, so that there are fewer.
 
 local util = require('ge/extensions/endlessSummer/util')
-local sqrt, min, max = math.sqrt, math.min, math.max
+local sqrt, min, max, abs = math.sqrt, math.min, math.max, math.abs
 
-local M = { pieces = 0 }
+local M = { count = 0 }
 
-local MATERIAL = 'endlessSummer_tracks'
 local MATERIAL_FILE = '/art/endlessSummer/tracks/main.materials.json'
-local STEP = 1.2           -- metres between two points of a track
-local FIRST = 0.2          -- metres the wheel has to be ahead of the last point before the next one is made
+local PRINT, LONG = 'endlessSummer_track_print', 'endlessSummer_track_long' -- materials
+local ROW = 4              -- prints in a long decal, whose texture is this much longer than the track in it is wide
+local MAX = 6000           -- decals, 3 km of driving and more
+local RECENT = 60          -- prints of each side of the car that are kept in mind, about 18 m
 local JUMP = 10            -- metres, a wheel that moved further in one frame was teleported
-local POINTS = 20          -- points per piece
-local MAX_PIECES = 1000    -- about 6 km of driving
 local LOOK = 1             -- seconds between two looks at which car it is and where its wheels sit
+local STAYS = 1            -- decal flag: no life span. 2 would save it with the map
 
 -- Runs in the car's own Lua
 local ASK_SIZES = [[
@@ -28,32 +29,69 @@ local ASK_SIZES = [[
 
 local green = nil          -- terrain material index -> true, nil while switched off
 local roads = nil          -- roads a car can drive on: { box, id, line = points of the middle, once needed }
-local pieces, first = {}, 1 -- ids of our DecalRoads, the oldest at `first`
--- wheels: { a, b = axis nodes, width, last = where it was a frame ago, ok = on green ground, looked at checkX, checkY,
---   x, y, z = the last fixed point, road = id of the piece, points, moving = its last point follows the wheel, reach }
-local car = nil            -- { id, wheels }
+local laid, first, last = {}, 1, 0 -- ids of our decals, the oldest at `first`
+-- wheels: { a, b = axis nodes, width, side, last = where it was a frame ago, ok = on green ground, looked at checkX,
+--   checkY, x, y = where its last print ends, row = the prints that will become a long one }
+-- sides: { prints of the left / right wheels, at = the newest }
+local car = nil            -- { id, wheels, sides }
 local sizes = nil          -- axis node -> radius of the wheel, told by the car
 local wait = 0
 
-local function newPiece(priority)
-  local road = createObject('DecalRoad')
-  for name, value in pairs({ material = MATERIAL, textureLength = '1.2', renderPriority = priority, drivability = '-1',
-      improvedSpline = 'true', overObjects = 'false', distanceFade = '250 50', decalBias = '0.01' }) do
-    road:setField(name, 0, value)
+-- Decals ------------------------------------------------------------------------------------------
+
+local function template(material)
+  local name = material .. '_decal'
+  local data = scenetree.findObject(name)
+  if data then
+    data:setField('material', 0, material)
+    return data
   end
-  road.canSave = false
-  road:registerObject('')
-  scenetree.MissionGroup:addObject(road)
-  pieces[#pieces + 1] = road:getId()
-  M.pieces = M.pieces + 1
-  if M.pieces > MAX_PIECES then
-    local old = scenetree.findObjectById(pieces[first])
-    if old then old:delete() end
-    pieces[first] = nil
-    first, M.pieces = first + 1, M.pieces - 1
+  data = createObject('DecalData')
+  -- pixel sizes: how small it looks when it fades out, more than 150 m away by Torque's formula
+  for field, value in pairs({ material = material, size = '1', renderPriority = '8', clippingAngle = '60',
+      fadeStartPixelSize = material == LONG and '20' or '5', fadeEndPixelSize = material == LONG and '10' or '2.5' }) do
+    data:setField(field, 0, value)
   end
-  return road
+  data.canSave = false
+  data:registerObject(name)
+  return data
 end
+
+-- Only the id is kept: the engine deletes decals by itself, for example when the map ends.
+local function erase(place)
+  local id = laid[place]
+  if not id then return end
+  laid[place] = nil
+  M.count = M.count - 1
+  local decals = Engine.Render.DecalMgr
+  local decal = decals.getDecalInstance(id)
+  local ok, name = pcall(function() return decal.template:getName() end)
+  if ok and (name == PRINT .. '_decal' or name == LONG .. '_decal') then decals.removeDecal(decal) end
+end
+
+-- x, y: the middle. ux, uy: the way the wheel rolls. dx, dy: slope of the ground. Returns its place in `laid`.
+local function lay(material, size, x, y, ux, uy, dx, dy, height)
+  local z = height(x, y)
+  if not z then return nil end
+  local n = sqrt(1 + dx * dx + dy * dy)
+  local nx, ny, nz = -dx / n, -dy / n, 1 / n
+  local up = dx * ux + dy * uy
+  local f = sqrt(1 + up * up)
+  local fx, fy, fz = ux / f, uy / f, up / f
+  local right = vec3(fy * nz - fz * ny, fz * nx - fx * nz, fx * ny - fy * nx)
+  local decal = Engine.Render.DecalMgr.addDecalTangent(vec3(x, y, z), vec3(nx, ny, nz), right, template(material), size, -1, STAYS, 1)
+  if not decal then return nil end
+  last = last + 1
+  laid[last] = decal.id
+  M.count = M.count + 1
+  while M.count > MAX do
+    erase(first)
+    first = first + 1
+  end
+  return last
+end
+
+-- Wheels ------------------------------------------------------------------------------------------
 
 -- The front and the rear wheel of each side, the outer ones of twins
 local function pickWheels(veh)
@@ -64,42 +102,36 @@ local function pickWheels(veh)
     local nodes = veh:getWheelAxisNodes(i)
     if nodes and nodes[1] and nodes[2] then
       local a, b = veh:getNodePosition(nodes[1]), veh:getNodePosition(nodes[2])
-      local front, out = a.x * ahead.x + a.y * ahead.y + a.z * ahead.z, a.x * rx + a.y * ry + a.z * rz
-      local w = { a = nodes[1], b = nodes[2], out = math.abs(out), front = front, reach = 0,
-        width = max(0.16, min(0.9, 1.1 * sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2))) }
+      local out = a.x * rx + a.y * ry + a.z * rz
+      local w = { a = nodes[1], b = nodes[2], out = abs(out), front = a.x * ahead.x + a.y * ahead.y + a.z * ahead.z, row = {},
+        side = out < 0 and 'left' or 'right', width = max(0.16, min(0.5, 1.1 * sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2))) }
       for _, way in ipairs({ 1, -1 }) do
-        local place = (out < 0 and 'left' or 'right') .. way
-        local other = best[place]
-        local further = other and (front - other.w.front) * way
-        if not other or further > 0.3 or (further > -0.3 and w.out > other.w.out) then best[place] = { w = w, way = way } end
+        local other = best[w.side .. way]
+        local further = other and (w.front - other.front) * way
+        if not other or further > 0.3 or (further > -0.3 and w.out > other.out) then best[w.side .. way] = w end
       end
     end
   end
-  local out, seen = {}, {}
-  for _, place in ipairs({ 'left-1', 'right-1', 'left1', 'right1' }) do
-    local b = best[place]
-    if b and not seen[b.w] then -- a trailer may have one axle only
-      seen[b.w] = true
-      b.w.priority = b.way == 1 and '9' or '8' -- the rear tyre rolls over the track of the front one
-      out[place] = b.w
-    end
-  end
-  return out
+  local wheels = {}
+  for _, w in pairs(best) do wheels[w.a] = w end -- a trailer may have one axle only
+  return wheels
 end
 
 local function lookAtCar(veh)
   local id = veh:getId()
-  local old = car and car.id == id and car.wheels or {}
-  if not car or car.id ~= id then sizes = nil end
-  car = { id = id, wheels = {} }
+  if not car or car.id ~= id then
+    car, sizes = { id = id, wheels = {}, sides = { left = { at = 0 }, right = { at = 0 } } }, nil
+  end
+  local old = car.wheels
+  car.wheels = {}
   if veh:getJBeamFilename() == 'unicycle' then return end -- the player on foot
-  for place, w in pairs(pickWheels(veh)) do
-    local o = old[place]
-    if o and o.a == w.a and o.b == w.b then
+  for a, w in pairs(pickWheels(veh)) do
+    local o = old[a]
+    if o and o.b == w.b then
       o.width = w.width
       w = o
     end
-    car.wheels[place] = w
+    car.wheels[a] = w
   end
   veh:queueLuaCommand(ASK_SIZES) -- every time, because other tyres can be fitted
 end
@@ -134,7 +166,20 @@ local function onRoad(x, y)
   return false
 end
 
-local function lift(w) w.x, w.road, w.moving, w.reach = nil, nil, false, 0 end
+local function lift(w) w.x, w.row = nil, {} end
+
+-- True when a wheel of this side has just pressed a track here: the rear tyre rolls in the track of the front one,
+-- and a car that goes back in its own.
+local function pressed(side, x, y, ux, uy)
+  for i = 1, #side do
+    local p = side[i]
+    local ax, ay = x - p.x, y - p.y
+    if abs(ax * p.ux + ay * p.uy) < p.size * 0.55 and abs(ax * p.uy - ay * p.ux) < p.size * 0.35 and abs(ux * p.ux + uy * p.uy) > 0.9 then
+      return true
+    end
+  end
+  return false
+end
 
 local function roll(w, veh, terrain, at, hub)
   local a, b = veh:getNodePosition(w.a), veh:getNodePosition(w.b)
@@ -152,66 +197,65 @@ local function roll(w, veh, terrain, at, hub)
   if high < 0 or high > (sizes and sizes[w.a] or 0.9) * 1.1 + 0.08 then return lift(w) end
   x, y = x + dx * (z - ground) / steep, y + dy * (z - ground) / steep
 
-  -- a frame ahead, because the picture shows the car later than its position is known here
-  local last = w.last or { x, y }
-  local mx, my = x - last[1], y - last[2]
+  local before = w.last or { x, y }
   w.last = { x, y }
-  if mx * mx + my * my > JUMP * JUMP then return lift(w) end
+  if (x - before[1]) ^ 2 + (y - before[2]) ^ 2 > JUMP * JUMP then return lift(w) end
   if not w.checkX or (x - w.checkX) ^ 2 + (y - w.checkY) ^ 2 > 0.16 then
     at:set(x, y, 0)
     w.checkX, w.checkY, w.ok = x, y, green[terrain:getMaterialIdxWs(at)] and not onRoad(x, y)
   end
   if not w.ok then return lift(w) end
-  x, y = x + mx, y + my
-  local point = vec3(x, y, ground + dx * mx + dy * my)
   if not w.x then
-    w.x, w.y, w.z = point.x, point.y, point.z
+    w.x, w.y = x, y
     return
   end
 
-  local far = sqrt((x - w.x) ^ 2 + (y - w.y) ^ 2)
-  if far < w.reach - 0.3 then -- the car turned round, a new track starts here
-    lift(w)
-    w.x, w.y, w.z = point.x, point.y, point.z
-    return
-  end
-  if far < FIRST or far < w.reach + 0.01 then return end
-  local road = w.road and scenetree.findObjectById(w.road)
-  if not road then
-    road = newPiece(w.priority)
-    road:insertNodeNoRegen(vec3(w.x, w.y, w.z), w.width, -1)
-    w.road, w.points, w.moving = road:getId(), 1, false
-  end
-  if w.moving then
-    road:setNodePosition(w.points - 1, point)
-  else
-    road:insertNodeNoRegen(point, w.width, -1)
-    w.points, w.moving = w.points + 1, true
-  end
-  road:regenerate()
-  w.reach = far
-  if far >= STEP then -- this point stays, the next one starts from here
-    w.x, w.y, w.z, w.moving, w.reach = point.x, point.y, point.z, false, 0
-    if w.points >= POINTS then w.road = nil end
+  -- As many prints as it takes, so that the middle of the wheel is never more than half a print from the end. The
+  -- millimetre is needed: without it a wheel exactly in between gets prints forth and back for ever.
+  local side = car.sides[w.side]
+  for _ = 1, JUMP / 0.1 do
+    local far = sqrt((x - w.x) ^ 2 + (y - w.y) ^ 2)
+    if not (far > w.width * 0.5 + 0.001) then return end
+    local ux, uy = (x - w.x) / far, (y - w.y) / far
+    local length = w.width / sqrt(1 + (dx * ux + dy * uy) ^ 2) -- seen from above
+    local fromX, fromY = w.x, w.y
+    w.x, w.y = fromX + ux * length, fromY + uy * length
+    local cx, cy = (fromX + w.x) / 2, (fromY + w.y) / 2
+    local place = not pressed(side, cx, cy, ux, uy) and lay(PRINT, w.width, cx, cy, ux, uy, dx, dy, height)
+    if place then
+      side.at = side.at % RECENT + 1
+      side[side.at] = { x = cx, y = cy, ux = ux, uy = uy, size = w.width }
+      local row = w.row
+      if row[1] and ux * row[#row].ux + uy * row[#row].uy < 0.9 then row = {} end -- not in one line
+      row[#row + 1] = { place = place, x = fromX, y = fromY, ux = ux, uy = uy }
+      w.row = row
+      if #row == ROW then
+        local lx, ly = w.x - row[1].x, w.y - row[1].y
+        local l = sqrt(lx * lx + ly * ly)
+        if lay(LONG, w.width * ROW, (w.x + row[1].x) / 2, (w.y + row[1].y) / 2, lx / l, ly / l, dx, dy, height) then
+          for _, p in ipairs(row) do erase(p.place) end
+        end
+        w.row = {}
+      end
+    else
+      w.row = {}
+    end
   end
 end
 
 -- greenGround: terrain material index -> true
 function M.start(greenGround)
-  if not scenetree.findObject(MATERIAL) then loadJsonMaterialsFile(MATERIAL_FILE) end
+  if not scenetree.findObject(PRINT) or not scenetree.findObject(LONG) then loadJsonMaterialsFile(MATERIAL_FILE) end
   green, roads, car, wait = greenGround, nil, nil, 0
-  sizes = nil
 end
 
 function M.stop()
-  for _, id in pairs(pieces) do
-    local road = scenetree.findObjectById(id)
-    if road then road:delete() end
-  end
-  pieces, first, M.pieces = {}, 1, 0
+  for place = first, last do erase(place) end
+  laid, first, last, M.count = {}, 1, 0, 0
   green, roads, car = nil, nil, nil
 end
 
+-- Called right before a frame is drawn, when the car already stands where the picture will show it.
 function M.update(dt)
   if not green then return end
   local veh, terrain = be:getPlayerVehicle(0), core_terrain.getTerrain()

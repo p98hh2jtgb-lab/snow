@@ -139,22 +139,29 @@ def grass():
 
 
 def tracks():
-    """One tyre track, seen from above: across is the width of the tyre, down is 1.2 m of the way. Tileable downwards."""
+    """One tyre track, seen from above. Both decals are square. The long one has the track in the middle quarter and
+    nothing beside it, the print is the first quarter of its length."""
     w, h = 256, 1024
     x = np.linspace(-1, 1, w)[None, :]
     y = np.arange(h)[:, None] / h
     grain = gaussian_filter(rng.standard_normal((h, w)), 2.2, mode='wrap')
     clods = gaussian_filter(rng.standard_normal((h, w)), 9, mode='wrap')
     grain, clods = grain / grain.std(), clods / clods.std()
-    chevron = np.cos(math.tau * (14 * y + 1.1 * np.abs(x)))  # 14 rows of tread blocks
+    chevron = np.cos(math.tau * (16 * y + 1.1 * np.abs(x)))  # 16 rows of tread blocks, four in a print
     lugs = np.clip(chevron * 3 + 0.4 + 0.5 * grain, 0, 1) * (np.abs(np.abs(x) - 0.42) < 0.34)
     edge = np.clip((0.94 - np.abs(x) + 0.05 * clods) / 0.22, 0, 1)
     alpha = edge * np.clip(0.52 + 0.33 * lugs + 0.10 * clods + 0.05 * grain, 0, 0.95)
     soil, straw = np.array((58, 46, 28), float), np.array((96, 92, 48), float)
     mix = np.clip(0.42 - 0.35 * lugs + 0.16 * clods + 0.1 * grain, 0, 1)[..., None]
     colour = soil * (1 - mix) + straw * mix
-    Image.fromarray(np.clip(colour, 0, 255).astype(np.uint8), 'RGB').save(TRACKS / 'es_tracks_b.color.png', optimize=True)
-    Image.fromarray((alpha * 255).astype(np.uint8), 'L').save(TRACKS / 'es_tracks_o.data.png', optimize=True)
+    colour, alpha = np.clip(colour, 0, 255).astype(np.uint8), (alpha * 255).astype(np.uint8)
+    beside = (h - w) // 2
+    wide = np.empty((h, h, 3), np.uint8)
+    wide[:] = soil
+    wide[:, beside:beside + w] = colour
+    for name, b, o in (('print', colour[:w], alpha[:w]), ('long', wide, np.pad(alpha, ((0, 0), (beside, beside))))):
+        Image.fromarray(b, 'RGB').save(TRACKS / f'es_track_{name}_b.color.png', optimize=True)
+        Image.fromarray(o, 'L').save(TRACKS / f'es_track_{name}_o.data.png', optimize=True)
 
 
 def icon():

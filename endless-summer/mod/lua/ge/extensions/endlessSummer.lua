@@ -24,7 +24,7 @@ local SETTINGS_FILE = 'settings/endlessSummer.json'
 local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '0.6'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '0.7'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -865,7 +865,7 @@ function M.report()
       set and field(set, 'baseTexSize') or '-', set and field(set, 'macroTexSize') or '-', set and field(set, 'detailTexSize') or '-',
       field(layer.mat, layer.set ~= '' and 'baseColorBaseTex' or 'diffuseMap')))
   end
-  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', pieces of tyre track: ' .. tracks.pieces)
+  log('I', TAG, 'ground plants: ' .. (leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre track decals: ' .. tracks.count)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
     log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))
@@ -883,6 +883,14 @@ local function scheduleStart()
   if settings.enabled and not next(active) then startTimer = START_DELAY end
 end
 
+function M.onPreRender(dtReal)
+  if active.tracks and not attempt('tyre tracks', tracks.update, dtReal) then
+    attempt('tyre tracks off', tracks.stop) -- one error is enough, not one per frame
+    active.tracks = nil
+    sendState()
+  end
+end
+
 function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
@@ -896,11 +904,6 @@ function M.onUpdate(dtReal)
       lastError = 'jungle: ' .. err
       log('E', TAG, lastError)
     end
-  end
-  if active.tracks and not attempt('tyre tracks', tracks.update, dtReal) then
-    attempt('tyre tracks off', tracks.stop) -- one error is enough, not one per frame
-    active.tracks = nil
-    sendState()
   end
   if change then step(took, working) end
   if startTimer then
