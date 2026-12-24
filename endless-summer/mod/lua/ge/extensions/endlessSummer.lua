@@ -13,7 +13,7 @@
 -- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
 -- (endlessSummer/autumn.lua) and the sun low.
 -- Bridges, the jump, the look of dirt roads and the scenes are in a mod of their own, Endless Roads. Each works without the other. It
--- calls keepFree() and release() here, so that no plant grows where it builds.
+-- calls keepFree() and release() here, so that no plant grows where it builds, and refresh() when a land of its own comes or goes.
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
 -- switched off again. The panel lists the numbers.
@@ -34,7 +34,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '2.0'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '2.1'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -357,10 +357,16 @@ local function updateTerrain()
   newGrip = false
 end
 
+-- While Endless Roads gives the ground the picture of a land, as red rocks or snow, the ground and the plants are its own
+local function landStands()
+  local roads = extensions and extensions.isExtensionLoaded and extensions.isExtensionLoaded('endlessRoads') and extensions.endlessRoads
+  return roads and roads.land and roads.land() ~= nil or false
+end
+
 local terrain = {}
 
 function terrain.key()
-  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' season=' .. settings.season)
+  return settings.terrain and not landStands() and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' season=' .. settings.season)
 end
 
 function terrain.apply()
@@ -412,7 +418,7 @@ end
 local grass = {}
 
 function grass.key()
-  return settings.grass > 0 and table.concat({ settings.season, settings.grass, tostring(settings.flowers),
+  return settings.grass > 0 and not landStands() and table.concat({ settings.season, settings.grass, tostring(settings.flowers),
     tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
@@ -713,14 +719,14 @@ function waters.revert() water.revert() end
 
 local trees = {}
 
-function trees.key() return settings.jungle > 0 and settings.swapTrees and 'out' end
+function trees.key() return settings.jungle > 0 and settings.swapTrees and not landStands() and 'out' end
 function trees.apply() jungle.takeOld() end
 function trees.revert() jungle.putBack() end
 
 local palms = {}
 
 function palms.key()
-  return settings.jungle > 0 and table.concat({ settings.season, settings.jungle, tostring(settings.swapTrees),
+  return settings.jungle > 0 and not landStands() and table.concat({ settings.season, settings.jungle, tostring(settings.swapTrees),
     tostring(settings.beaches), tostring(settings.rocks) }, ' ')
 end
 
@@ -972,6 +978,12 @@ end
 function M.keepFree(test) jungle.keepFree(test) end
 function M.release() jungle.release() end
 function M.planting() return jungle.busy end
+-- And a land of it comes or goes. Before the start there is nothing to change yet
+function M.refresh()
+  if startTimer or not levelLoaded() then return end
+  sync()
+  sendState()
+end
 -- Is something being changed? Endless Roads waits for the end of it, so that each measures its own frame rate
 function M.working() return change ~= nil or #plantQueue > 0 or jungle.busy end
 

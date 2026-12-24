@@ -1,9 +1,10 @@
-"""Draws every texture of Endless Roads from scratch. Needs numpy, scipy and pillow.
+"""Draws every texture of Endless Roads from scratch. Needs numpy, scipy, pillow and pyoxipng.
 
 Terrain colour = base + (macro - 0.5) + (detail - 0.5), so the base holds the colour
 and macro/detail are grey. The engine wants one exact pixel size per map, hence the copies.
 """
 from pathlib import Path
+from multiprocessing import Pool
 import math, random, shutil
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -12,7 +13,7 @@ from scipy.spatial import cKDTree
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessRoads'
-TERRAIN, ROADS, BRIDGE, JUMP, CITY = (ART / name for name in ('terrain', 'roads', 'bridge', 'jump', 'city'))
+TERRAIN, ROADS, BRIDGE, JUMP, LAND = (ART / name for name in ('terrain', 'roads', 'bridge', 'jump', 'land'))
 APP = MOD / 'ui/modules/apps/EndlessRoads'
 PHOTOS = Path(__file__).resolve().parent / 'photos'
 SUMMER = MOD.parent.parent / 'endless-summer/mod/art/endlessSummer'  # the lava, the grass and the soft shades of the ground are the same
@@ -27,18 +28,22 @@ def noise(sigma):
     return (n - n.mean()) / n.std()
 
 
-def save_sizes(arr, name, kind, sizes):
-    img = Image.fromarray(np.clip(arr + 0.5, 0, 255).astype(np.uint8), 'RGB')
+def save_sizes(arr, name, kind, sizes, step=1):
+    """step: of how many shades, so the files stay small"""
+    img = Image.fromarray(np.clip(np.round(arr / step) * step, 0, 255).astype(np.uint8), 'RGB')
     for size in sizes:
         mode = Image.LANCZOS if size < img.width else Image.NEAREST  # repeated texels keep the big files small
-        img.resize((size, size), mode).save(TERRAIN / f'{name}_{size}.{kind}.png', optimize=True)
+        small = img.resize((size, size), mode)
+        if size < img.width:
+            small = Image.fromarray(np.clip(np.round(np.asarray(small, float) / step) * step, 0, 255).astype(np.uint8), 'RGB')
+        small.save(TERRAIN / f'{name}_{size}.{kind}.png', optimize=True)
 
 
-def base(name, main, patch, amount, coarse=0.05, fine=0.03):
+def base(name, main, patch, amount, coarse=0.05):
+    """The colour of the ground from afar, 256 m wide"""
     main, patch = np.array(main, float), np.array(patch, float)
     mix = np.clip(0.5 + 0.5 * noise(60), 0, 1)[..., None] * amount
-    light = 1 + coarse * noise(18)[..., None] + fine * noise(5)[..., None]
-    save_sizes((main * (1 - mix) + patch * mix) * light, name, 'color', (512, 1024, 2048, 4096, 8192))
+    save_sizes((main * (1 - mix) + patch * mix) * (1 + coarse * noise(18)[..., None]), name, 'color', (512, 1024, 2048, 4096, 8192), 2)
 
 
 def normals(h):
@@ -60,24 +65,106 @@ def stones(size, gap):
     return 127.5 + 24 * tone + 60 * (height - height.mean()), height
 
 
-# What the dirt roads can become: colour, colour of the patches. The grain on top is the same for all.
-ROAD_LOOKS = {'asphalt': ((78, 78, 80), (66, 67, 70)), 'gravel': ((122, 117, 106), (104, 99, 89)), 'soil': ((74, 55, 38), (92, 71, 48)),
-              'black': ((38, 39, 43), (30, 31, 35)), 'worn': ((132, 129, 122), (106, 104, 100)), 'red': ((128, 60, 46), (104, 48, 39))}
+def plain(normal, step):
+    """A normal map in few shades. The engine works out how far it points upwards by itself, so that is left out"""
+    out = 127.5 + np.round((gaussian_filter(normal, (0.7, 0.7, 0), mode='wrap') - 127.5) / step) * step
+    out[..., 2] = 255
+    return out
+
+
+def surface(name, main, patch, fine, normal, coarse=0.03):
+    """All pictures of one kind of ground. main, patch: its colours. fine: what one sees of it close up, a picture of which only the difference to its mean counts"""
+    base(f'es_{name}_b', main, patch, 0.8, coarse)
+    fine = np.repeat(fine[..., None], 3, 2) if fine.ndim == 2 else fine
+    soft = np.dstack([gaussian_filter(fine[..., i], 90, mode='wrap') for i in range(3)])  # else one sees the squares from afar
+    fine = gaussian_filter(fine - soft, (0.8, 0.8, 0), mode='wrap')
+    save_sizes(128 + np.repeat(fine.mean(2, keepdims=True), 3, 2), f'es_{name}_d', 'color', (512, 1024, 2048), 8)
+    save_sizes(plain(normal, 12), f'es_{name}_nm', 'normal', (512, 1024, 2048), 1)
+    # for the decal roads that lie on the terrain, the shape comes from their own opacity map
+    mean = np.array(main, float) * 0.6 + np.array(patch, float) * 0.4
+    small = Image.fromarray(np.clip(np.round((mean + fine) / 4) * 4, 0, 255).astype(np.uint8), 'RGB')
+    small.resize((512, 512), Image.LANCZOS).save(ROADS / f'es_road_{name}_b.color.png', optimize=True)
+
+
+# What the dirt roads can become, in the order of the panel: metres of its close-up picture, as `size` in LOOKS of endlessRoads.lua
+ROAD_LOOKS = {'asphalt': 3, 'gravel': 4, 'soil': 6, 'mountain': 8, 'concrete': 10, 'cobbles': 3}
+# The ground of the lands of the page Scene: photograph, how strong its relief is, and the rock of its mountains
+LANDS = {'canyon': ('red_sand', 0.5, 'red_rock'), 'snow': ('snow', 0.4, 'snow_rock'), 'volcano': ('black_sand', 0.8, 'lava_rock'), 'dunes': ('dune', 0.55, None), 'green': ('meadow', 0.7, 'green_rock')}
 
 
 def roads():
     global rng
     rng = np.random.default_rng(11)  # the same result alone or after the others
-    grey, height = stones(512, 5)
-    save_sizes(np.repeat(np.clip(grey, 0, 255)[..., None], 3, 2), 'es_stone_b', 'color', (512, 1024, 2048))
-    save_sizes(normals(gaussian_filter(height, 0.7, mode='wrap') * 1.6), 'es_stone_nm', 'normal', (512, 1024, 2048))
-    grain = gaussian_filter(stones(256, 5)[0], 0.8, mode='wrap')
-    for name, (main, patch) in ROAD_LOOKS.items():
-        base(f'es_{name}_b', main, patch, 0.8, 0.03, 0)
-        # for the decal roads that lie on the terrain, the shape comes from their own opacity map
-        mean = (np.array(main, float) * 0.6 + np.array(patch, float) * 0.4)
-        colour = mean * (1 + 0.0022 * (grain - grain.mean()))[..., None]
-        Image.fromarray(np.clip(colour + 0.5, 0, 255).astype(np.uint8), 'RGB').save(ROADS / f'es_road_{name}_b.color.png', optimize=True)
+
+    # fresh asphalt: small stones in tar, some of them bright, a few hairlines
+    grey, height = stones(N, 4.5)
+    far, _ = cracks(N, 9, 40)
+    hair = np.exp(-far / 1.1) * (noise(70) > 0.1)
+    bright = np.clip((grey - 172) / 12, 0, 1)
+    fine = 0.42 * (grey - 127) + 46 * bright - 22 * hair + 5 * noise(50) + 6 * noise(2)
+    surface('asphalt', (68, 69, 72), (57, 58, 62), fine, normals(gaussian_filter(height, 0.8, mode='wrap') * 1.1 - 1.2 * hair))
+
+    # gravel: stones of two to five centimetres on finer ones
+    grey, height = stones(N, 15)
+    tiny, low = stones(N, 6)
+    show = np.clip((height - 0.42 + 0.12 * noise(14)) / 0.12, 0, 1)
+    warm = np.dstack((1 + 0.03 * noise(9), np.ones((N, N)), 1 - 0.05 * noise(9)))
+    tone = (0.62 * (grey - 127) + 34 * (height - 0.5)) * show + (0.45 * (tiny - 127) - 30) * (1 - show)
+    surface('gravel', (128, 122, 110), (110, 104, 93), (tone[..., None] + 127) * warm, normals(gaussian_filter(3.4 * height * show + 0.9 * low * (1 - show), 0.8, mode='wrap')))
+
+    # soil: a photograph of earth with small stones, in brown
+    earth = photo('black_sand').mean(2)
+    fine = 1.35 * (earth - earth.mean())
+    surface('soil', (84, 62, 43), (102, 78, 54), 127 + fine[..., None] * np.array((1.1, 1.0, 0.9)) + (7 * noise(40))[..., None], relief_of(earth, 0.85))
+
+    # the road in the mountains: old asphalt with cracks
+    old = photo('asphalt_old')
+    grey = old.mean(2, keepdims=True)
+    old = old * 0.4 + grey * 0.6
+    surface('mountain', (116, 114, 109), (98, 97, 94), 127 + 1.25 * (old - old.mean((0, 1))) + (4 * noise(40))[..., None], relief_of(old, 0.6))
+
+    # concrete: slabs of five metres with joints of tar, some of them cracked
+    y, x = (np.mgrid[0:N, 0:N] + 0.5) / N * 10
+    joint = np.minimum(np.minimum(x % 5, 5 - x % 5), np.minimum(y % 5, 5 - y % 5))
+    slab = (np.floor(x / 5) + 2 * np.floor(y / 5)).astype(int)
+    far, _ = cracks(N, 5, 30)
+    split = np.exp(-far / 1.3) * np.isin(slab, (1, 2)) * (noise(60) > -0.4)
+    seam = np.exp(-(joint / 0.022) ** 2)
+    broom = gaussian_filter(rng.standard_normal((N, N)), (0.6, 14), mode='wrap')
+    fine = np.array((5, -4, 2, -6))[slab] + 22 * broom + 5 * noise(1) + 7 * noise(34) - 9 * np.clip(noise(16) - 1.1, 0, 2) - 58 * seam - 46 * split - 7 * np.exp(-(joint / 0.16) ** 2)
+    surface('concrete', (150, 147, 140), (134, 132, 126), fine, normals(0.25 * noise(1) + 1.6 * broom - 2.6 * seam - 1.6 * split))
+
+    # cobbles: grey stones in rows, worn round, sand and moss between them
+    rows, many = 26, 20
+    k, i = np.mgrid[0:rows, 0:many]
+    points = np.dstack(((i + 0.5 * (k % 2) + 0.5 + rng.uniform(-0.09, 0.09, i.shape)) / many * N, (k + 0.5 + rng.uniform(-0.07, 0.07, i.shape)) / rows * N)).reshape(-1, 2) % N
+    y, x = np.mgrid[0:N, 0:N] + 0.5
+    bend = np.dstack(((x + 2.2 * noise(9)) % N, (y + 2.2 * noise(9)) % N)).reshape(-1, 2)
+    near, which = cKDTree(points, boxsize=N).query(bend, k=2)
+    gap = ((near[:, 1] ** 2 - near[:, 0] ** 2) / 44).reshape(N, N) / 2  # pixels to the edge of the stone
+    dome = np.clip(gap / 9, 0, 1) ** 0.5
+    tone = rng.normal(0, 1, len(points))[which[:, 0]].reshape(N, N)
+    tint = rng.normal(0, 1, len(points))[which[:, 0]].reshape(N, N)
+    stone = 127 + 11 * tone + 26 * (dome - 0.8) + 6 * noise(1.4) + 5 * noise(5)
+    fill = np.clip(1 - gap / 2.6, 0, 1)
+    fine = stone[..., None] + (tint * 2.2)[..., None] * np.array((1, 0.2, -1.1))
+    fine = fine * (1 - fill[..., None]) + (np.array((74, 72, 66), float) + 6 * noise(1.2)[..., None]) * fill[..., None]
+    surface('cobbles', (112, 113, 115), (98, 99, 102), fine, normals(gaussian_filter(7 * dome + 0.25 * noise(1.4), 1, mode='wrap')))
+
+
+def lands():
+    """The ground of the five lands, for the map and for the meshes of their mountains, and the rock of these"""
+    global rng
+    rng = np.random.default_rng(23)
+    for name, (ground, strong, rock) in LANDS.items():
+        a = photo(ground)
+        mean = a.mean((0, 1))
+        surface(name, mean * 1.02, mean * 0.97, a, relief_of(a, strong), 0.02)
+        put(LAND, f'es_land_{name}', gaussian_filter(a, (0.6, 0.6, 0), mode='wrap'), 8)
+        if rock:
+            b = photo(rock, 0.55)
+            put(LAND, f'es_land_{name}_rock', gaussian_filter(b, (0.6, 0.6, 0), mode='wrap'), 8)
+            Image.fromarray(np.clip(plain(relief_of(b, 1.3), 12), 0, 255).astype(np.uint8), 'RGB').save(LAND / f'es_land_{name}_rock_nm.normal.png', optimize=True)
 
 
 def bridge_picture(arr, name, kind, size=1024, step=1, tall=None):
@@ -906,35 +993,15 @@ def jump():
     jump_ruins()  # es_jump_comic_b and _o are drawn pictures, put together once and not made here
 
 
-def road_details():
-    """The close-up grain of old asphalt: cracks, some of them sealed with tar. 5 m wide"""
-    global rng
-    rng = np.random.default_rng(131)
-    big, plate = cracks(N, 7, 60)
-    fine, chip = cracks(N, 60, 14)
-    fine = np.where(noise(80) > 0.35, fine, 99)  # not everywhere
-    grain = noise(1.1) * 9 + noise(3) * 5
-    tar = np.clip((9 - big) / 3, 0, 1) * (noise(110) > -0.2)
-    grey = 132 + grain + 5 * plate - 62 * np.exp(-fine / 1.6)
-    grey = grey * (1 - tar) + (62 + grain * 0.3) * tar
-    grey = np.where((tar < 0.5) & (big < 2.2), 48, grey)
-    save_sizes(np.repeat(np.clip(grey, 0, 255)[..., None], 3, 2), 'es_crack_b', 'color', (512, 1024, 2048))
-    height = 1.5 * tar - 2.5 * np.exp(-fine / 1.6) + 0.25 * noise(1.1)
-    save_sizes(normals(gaussian_filter(height, 0.7, mode='wrap') * 1.3), 'es_crack_nm', 'normal', (512, 1024, 2048))
-
-
 def small_roads():
-    """What the panel shows of each road"""
-    detail = {'worn': 'es_crack'}
-    for i, name in enumerate(ROAD_LOOKS):
-        base_ = np.asarray(Image.open(TERRAIN / f'es_{name}_b_512.color.png').convert('RGB').crop((0, 0, 208, 124)), float)
-        fine = np.asarray(Image.open(TERRAIN / f"{detail.get(name, 'es_stone')}_b_512.color.png").convert('L').resize((300, 300)).crop((0, 0, 208, 124)), float)
-        img = Image.fromarray(np.clip(base_ * 1.12 + (fine - fine.mean())[..., None] * (0.55 if name != 'black' else 0.25), 0, 255).astype(np.uint8), 'RGB').resize((416, 248), Image.LANCZOS)
-        d = ImageDraw.Draw(img)
-        if name not in ('gravel', 'soil'):
-            for x in range(-20, 416, 110):
-                d.polygon([(x, 130), (x + 62, 130), (x + 66, 118), (x + 4, 118)], fill=(236, 232, 218))
-        img.resize((208, 124), Image.LANCZOS).save(APP / f'road_{i + 1}.jpg', quality=84)
+    """What the panel shows of each road: two metres and a half of it, from above"""
+    for i, (name, size) in enumerate(ROAD_LOOKS.items()):
+        far = np.asarray(Image.open(TERRAIN / f'es_{name}_b_512.color.png').convert('RGB'), float)[:1, :1]
+        fine = Image.open(TERRAIN / f'es_{name}_d_1024.color.png').convert('RGB')
+        wide = {'concrete': 6, 'mountain': 5, 'soil': 4}.get(name, 2.6) / size * N
+        fine = np.asarray(fine.crop((int(N * 0.18), int(N * 0.18), int(N * 0.18 + wide), int(N * 0.18 + wide * 0.596))).resize((416, 248), Image.LANCZOS), float)
+        img = Image.fromarray(np.clip((far + fine - 127.5) * 1.12, 0, 255).astype(np.uint8), 'RGB')
+        img.resize((208, 124), Image.LANCZOS).save(APP / f'road_{i + 1}.jpg', quality=86)
 
 
 def photo(name, even=0.8):
@@ -1058,112 +1125,13 @@ def jump_tracks():
     put(JUMP, 'es_jump_hazard', (np.array((244, 186, 24), float) * edge + np.array((30, 30, 32), float) * (1 - edge)) * (1 + 0.02 * noise(1.2) + 0.03 * noise(40))[..., None], 2)
 
 
-def city():
-    """Fronts of houses, 12 m wide and high, a row of shops of 16 m by 4 m, the street and its pavement"""
-    global rng
-    rng = np.random.default_rng(151)
-    CITY.mkdir(parents=True, exist_ok=True)
-
-    def save(img, name, colours=96):
-        img.quantize(colours, dither=Image.Dither.NONE).convert('RGB').save(CITY / f'es_city_{name}_b.color.png', optimize=True)
-
-    def rough(img, much):
-        a = np.asarray(img, float)
-        size = a.shape[0]
-        n = np.asarray(Image.fromarray(noise(1.5)).resize((a.shape[1], size)))
-        return Image.fromarray(np.clip(a * (1 + much * n)[..., None], 0, 255).astype(np.uint8), 'RGB')
-
-    def panes(d, x, y, w, h, frame, tone, cols=2):
-        d.rectangle((x, y, x + w, y + h), fill=frame)
-        gap = 7
-        cw = (w - gap * (cols + 1)) / cols
-        for i in range(cols):
-            k = rng.uniform(0.75, 1.3)
-            d.rectangle((x + gap + i * (cw + gap), y + gap, x + gap + i * (cw + gap) + cw, y + h - gap), fill=tuple(int(min(255, c * k)) for c in tone))
-
-    S = 1024
-    img = Image.new('RGB', (S, S), (52, 62, 72))
-    d = ImageDraw.Draw(img)
-    for row in range(8):  # an office of glass: 6 panes across, half a floor each
-        for col in range(6):
-            k = rng.uniform(0.8, 1.2)
-            dark = 0.5 if row % 2 else 1
-            d.rectangle((col * S / 6 + 5, row * S / 8 + 4, (col + 1) * S / 6 - 5, (row + 1) * S / 8 - 4), fill=tuple(int(c * k * dark) for c in (92, 134, 160)))
-    save(rough(img, 0.015), 'glass')
-
-    img = Image.new('RGB', (S, S), (142, 72, 54))
-    a = np.asarray(img, float).copy()
-    y, x = np.mgrid[0:S, 0:S]
-    brick = (y // 8 % 2 * 11 + x) // 22 * 31 + y // 8 * 17
-    a *= (0.86 + 0.28 * rng.random(100000)[brick % 100000])[..., None]
-    a[(y % 8 == 0) | ((y // 8 % 2 * 11 + x) % 22 == 0)] = (150, 128, 112)
-    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGB')
-    d = ImageDraw.Draw(img)
-    for row in range(4):
-        for col in range(4):
-            x0, y0 = (col + 0.5) * S / 4 - 62, (row + 0.5) * S / 4 - 78
-            d.rectangle((x0 - 12, y0 - 16, x0 + 136, y0 + 172), fill=(214, 204, 184))
-            panes(d, x0, y0, 124, 156, (238, 236, 228), (60, 74, 84))
-    save(img, 'brick', 128)
-
-    img = rough(Image.new('RGB', (S, S), (206, 192, 164)), 0.03)
-    d = ImageDraw.Draw(img)
-    for k in range(17):
-        d.line((0, k * S / 16, S, k * S / 16), fill=(178, 164, 138), width=2)
-    for row in range(4):
-        d.rectangle((0, row * S / 4 - 9, S, row * S / 4 + 9), fill=(226, 214, 190))
-        for col in range(3):
-            x0, y0 = (col + 0.5) * S / 3 - 74, (row + 0.5) * S / 4 - 90
-            d.rectangle((x0 - 16, y0 - 14, x0 + 164, y0 + 194), fill=(230, 220, 198))
-            panes(d, x0, y0, 148, 180, (70, 62, 54), (72, 88, 98))
-    d.rectangle((0, S - 9, S, S), fill=(226, 214, 190))
-    save(img, 'stone')
-
-    img = rough(Image.new('RGB', (S, S), (222, 224, 222)), 0.02)
-    d = ImageDraw.Draw(img)
-    for row in range(4):  # white floors with one long band of windows, some panels in a colour
-        y0 = (row + 0.5) * S / 4 - 66
-        d.rectangle((0, y0 - 8, S, y0 + 140), fill=(66, 70, 74))
-        for col in range(8):
-            k = rng.uniform(0.75, 1.25)
-            d.rectangle((col * S / 8 + 5, y0, (col + 1) * S / 8 - 5, y0 + 132), fill=(232, 150, 52) if (row * 5 + col * 3) % 11 == 0 else tuple(int(c * k) for c in (84, 112, 128)))
-    save(rough(img, 0.01), 'panel')
-
-    img = Image.new('RGB', (2048, 512), (74, 70, 68))
-    d = ImageDraw.Draw(img)
-    for i, (text, colour, pale) in enumerate((('CAFE', (150, 34, 40), (248, 238, 214)), ('BOOKS', (28, 84, 82), (248, 238, 214)), ('PIZZA', (222, 160, 40), (52, 30, 22)), ('RECORDS', (52, 50, 96), (240, 232, 246)))):
-        x0 = i * 512
-        d.rectangle((x0 + 8, 0, x0 + 504, 116), fill=colour)
-        wide = words(Image.new('RGB', (1, 1)), text, 0, 0, 66, 0, 1.15)
-        words(img, text, x0 + 256 - wide / 2, 24, 66, pale, 1.15)
-        d.rectangle((x0 + 20, 170, x0 + 330, 446), fill=(40, 40, 42))
-        d.rectangle((x0 + 30, 180, x0 + 320, 436), fill=(214, 178, 116))  # what one sees of the shop inside
-        for g in range(9):
-            d.rectangle((x0 + 42 + g * 31, 330 - rng.integers(0, 60), x0 + 62 + g * 31, 436), fill=tuple(int(v) for v in rng.integers(60, 200, 3)))
-        d.rectangle((x0 + 360, 160, x0 + 484, 512), fill=(40, 40, 42))
-        d.rectangle((x0 + 372, 172, x0 + 472, 500), fill=(120, 146, 150))
-        d.rectangle((x0 + 456, 320, x0 + 464, 370), fill=(230, 226, 210))
-        for s in range(12):  # an awning
-            d.rectangle((x0 + 8 + s * 41.33, 116, x0 + 8 + (s + 1) * 41.33, 160), fill=colour if s % 2 else (244, 240, 230))
-        d.rectangle((x0 + 20, 446, x0 + 330, 512), fill=tuple(int(c * 0.7) for c in colour))
-    save(img, 'shops', 128)
-
-    y, x = (np.mgrid[0:N, 0:N] + 0.5) / N * 12
-    grain = noise(1.1)
-    street = np.array((62, 63, 66), float) * (1 + 0.09 * grain + 0.05 * noise(20))[..., None]
-    street *= (1 - 0.12 * np.exp(-((np.abs(np.abs(x - 6) - 3) - 0.85) / 0.35) ** 2))[..., None]
-    white = (np.abs(x - 0.3) < 0.07) | (np.abs(x - 11.7) < 0.07)
-    yellow = (np.abs(np.abs(x - 6) - 0.14) < 0.06)
-    street = np.where(white[..., None], np.array((222, 222, 216), float), street)
-    street = np.where(yellow[..., None], np.array((226, 174, 44), float), street)
-    save(Image.fromarray(np.clip(street, 0, 255).astype(np.uint8), 'RGB'), 'road')
-
-    tile = np.array((176, 172, 164), float) * (1 + 0.03 * grain)[..., None]
-    k = N // 8
-    iy, ix = np.mgrid[0:N, 0:N]
-    tile *= (0.93 + 0.14 * rng.random((8, 8))[iy // k, ix // k])[..., None]
-    tile[(iy % k < 4) | (ix % k < 4)] = (128, 124, 118)
-    save(Image.fromarray(np.clip(tile, 0, 255).astype(np.uint8), 'RGB').resize((512, 512), Image.LANCZOS), 'walk')
+def shrink(path):
+    """Packs a picture tighter, the picture stays the same. Needs pyoxipng"""
+    import oxipng
+    data = path.read_bytes()
+    small = oxipng.optimize_from_memory(data, level=4, color_type_reduction=False, palette_reduction=False, grayscale_reduction=False, bit_depth_reduction=False)
+    if len(small) < len(data):
+        path.write_bytes(small)
 
 
 def icon():
@@ -1179,18 +1147,17 @@ def icon():
 
 
 if __name__ == '__main__':
-    for folder in (TERRAIN, ROADS, BRIDGE, JUMP, CITY):
+    for folder in (TERRAIN, ROADS, BRIDGE, JUMP, LAND):
         folder.mkdir(parents=True, exist_ok=True)
     roads()
-    road_details()
+    lands()
     small_roads()
     bridge()
     jump()
     jump_tracks()
     jump_course()
-    city()
     icon()
     for path in (SUMMER / 'terrain').glob('es_macro_*'):
         shutil.copy(path, TERRAIN)
-    shutil.copy(SUMMER / 'terrain/es_lush_b_1024.color.png', JUMP / 'es_jump_grass_b.color.png')
-    shutil.copy(SUMMER / 'terrain/es_detail_nm_1024.normal.png', JUMP / 'es_jump_grass_nm.normal.png')
+    with Pool() as pool:
+        pool.map(shrink, sorted(ART.rglob('*.png')), 1)

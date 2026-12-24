@@ -1,0 +1,173 @@
+{
+  "endlessRoads_land_canyon": {
+    "class": "Material",
+    "name": "endlessRoads_land_canyon",
+    "mapTo": "endlessRoads_land_canyon",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_canyon_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_canyon_nm_1024.normal.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "SAND"
+  },
+  "endlessRoads_land_canyon_rock": {
+    "class": "Material",
+    "name": "endlessRoads_land_canyon_rock",
+    "mapTo": "endlessRoads_land_canyon_rock",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_canyon_rock_b.color.png",
+        "normalMap": "/art/endlessRoads/land/es_land_canyon_rock_nm.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "ROCK"
+  },
+  "endlessRoads_land_snow": {
+    "class": "Material",
+    "name": "endlessRoads_land_snow",
+    "mapTo": "endlessRoads_land_snow",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_snow_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_snow_nm_1024.normal.png",
+        "roughnessFactor": 0.7,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "SNOW"
+  },
+  "endlessRoads_land_snow_rock": {
+    "class": "Material",
+    "name": "endlessRoads_land_snow_rock",
+    "mapTo": "endlessRoads_land_snow_rock",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_snow_rock_b.color.png",
+        "normalMap": "/art/endlessRoads/land/es_land_snow_rock_nm.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "ROCK"
+  },
+  "endlessRoads_land_volcano": {
+    "class": "Material",
+    "name": "endlessRoads_land_volcano",
+    "mapTo": "endlessRoads_land_volcano",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_volcano_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_volcano_nm_1024.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "GRAVEL"
+  },
+  "endlessRoads_land_volcano_rock": {
+    "class": "Material",
+    "name": "endlessRoads_land_volcano_rock",
+    "mapTo": "endlessRoads_land_volcano_rock",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_volcano_rock_b.color.png",
+        "normalMap": "/art/endlessRoads/land/es_land_volcano_rock_nm.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "ROCK"
+  },
+  "endlessRoads_land_dunes": {
+    "class": "Material",
+    "name": "endlessRoads_land_dunes",
+    "mapTo": "endlessRoads_land_dunes",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_dunes_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_dunes_nm_1024.normal.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "SAND"
+  },
+  "endlessRoads_land_green": {
+    "class": "Material",
+    "name": "endlessRoads_land_green",
+    "mapTo": "endlessRoads_land_green",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_green_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_green_nm_1024.normal.png",
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "GRASS"
+  },
+  "endlessRoads_land_green_rock": {
+    "class": "Material",
+    "name": "endlessRoads_land_green_rock",
+    "mapTo": "endlessRoads_land_green_rock",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/land/es_land_green_rock_b.color.png",
+        "normalMap": "/art/endlessRoads/land/es_land_green_rock_nm.normal.png",
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "NATURE",
+    "groundType": "ROCK"
+  }
+}

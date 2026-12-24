@@ -39,7 +39,7 @@ local CONCRETE, STEEL, PIT = MESH .. 'concrete', MESH .. 'steel', MESH .. 'pit'
 -- under, pillar: what carries it, 'column' of concrete or 'tower' of steel. arrow: those on the ramp. solid: metres up to which it stands on the ground
 local TRACKS = {
   { road = MESH .. 'strip', kerb = MESH .. 'kerb', tile = 12, side = 'rail', high = 0.84, thick = 0.45, under = CONCRETE, pillar = 'column', arrow = WHITE, solid = 7 }, -- a race track
-  { road = MESH .. 'deck', wall = MESH .. 'deck', tile = 12, side = 'plate', high = 0.75, thick = 0.24, under = CONCRETE, pillar = 'tower', arrow = GROUND.hazard, solid = 2.2 }, -- plates of steel on a red lattice
+  { road = MESH .. 'deck', wall = MESH .. 'deck', tile = 12, side = 'plate', high = 0.75, thick = 0.24, under = CONCRETE, pillar = 'tower', arrow = RED, solid = 2.2 }, -- plates of steel on a red lattice
 }
 
 local SLICE = 0.004       -- seconds of work per frame

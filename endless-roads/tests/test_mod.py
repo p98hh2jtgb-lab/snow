@@ -1275,7 +1275,7 @@ class ModTest(unittest.TestCase):
           local at = files['settings/endlessRoads.json'].jumps[getMissionFilename()]
           local lip, top, land
           for x = at[1] + info.run - 2, at[1] + info.run + 2, 0.05 do
-            local z = overlay(x, 0, 'strip')
+            local z = overlay(x, 0, 'strip', 'deck')
             if z then lip, top = x, z end
           end
           for x = lip + info.gap - 2, lip + info.gap + 2, 0.05 do

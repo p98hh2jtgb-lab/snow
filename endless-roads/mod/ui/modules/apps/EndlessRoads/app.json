@@ -5,6 +5,6 @@
   "description": "A new look for any bridge, a big jump over trains with moving obstacles behind it, new roads, and a city round the drive you recorded",
   "css": {"left": "320px", "top": "120px", "width": "290px", "height": "640px"},
   "author": "p98hh2jtgb-lab",
-  "version": "2.0",
+  "version": "2.1",
   "directive": "endlessRoads"
 }

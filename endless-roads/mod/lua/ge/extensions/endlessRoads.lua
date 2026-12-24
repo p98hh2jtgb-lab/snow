@@ -1,11 +1,12 @@
--- Endless Roads: bridges, the big jump, a closed road, new asphalt for dirt roads, and a city along the way that was driven.
+-- Endless Roads: bridges, the big jump, a closed road, new surfaces for dirt roads, and five lands along the way that was driven.
 --
 -- Parts, each with key(), apply() and revert():
---   roads    dirt roads, painted on the terrain or laid as decal roads, become asphalt, gravel or dark soil
+--   roads    dirt roads, painted on the terrain or laid as decal roads, become asphalt, gravel, concrete ... While a land stands, all
+--            the ground of the map looks like it instead
 --   bridge   one bridge, chosen by the player, gets a new design (endlessRoads/bridge.lua)
 --   closed   the road behind the car is closed by a meteor, with start lines in front (endlessRoads/closed.lua)
---   jump     a run-up, a ramp, trains or lorries above lava and wavy land at the place the player chose (endlessRoads/jump.lua)
---   scene    a city round a drive that was recorded (endlessRoads/scene.lua)
+--   jump     a run-up, a ramp, trains or lorries above lava and a wavy road at the place the player chose (endlessRoads/jump.lua)
+--   scene    a land round a drive that was recorded, as red rocks or dunes (endlessRoads/scene.lua, land.lua)
 -- Bridges the player put on a map with the World Editor are remembered (endlessRoads/placed.lua).
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
@@ -27,7 +28,7 @@ local TAG = 'endlessRoads'
 local SETTINGS_FILE = 'settings/endlessRoads.json'
 local BEFORE = 'settings/endlessSummer.json' -- from the time when both were one mod, for the places the player chose then
 local ART = '/art/endlessRoads/'
-local VERSION = '2.0'         -- same as in ui/modules/apps/EndlessRoads/app.json
+local VERSION = '2.1'         -- same as in ui/modules/apps/EndlessRoads/app.json
 local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the frame rate is measured
 local MEASURE_TIME = 1        -- seconds of measuring
 local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
@@ -41,12 +42,12 @@ local DEFAULTS = {
   closed = false,   -- the closed road behind the place the player chose, and the start lines
   jump = 0,         -- the big jump at the place the player chose: 0 none, 1 over trains, 2 over lorries
   jumpCount = 6,    -- over how many
-  track = 1,        -- its run-up: a number in TRACKS of jump.lua, 1 a drag strip, 2 the plastic track of a toy car
+  track = 1,        -- its run-up: a number in TRACKS of jump.lua, 1 a race track, 2 plates of steel on a lattice
   slow = 2,         -- slow motion in the air: 0 none, 1 half the speed, 2 a quarter, 3 an eighth
   slowTime = 2,     -- for how many seconds from the take-off
   mend = true,      -- a broken car that comes to the START is repaired (endlessRoads/repair.lua)
   ring = false,     -- a ring of fire above them
-  scene = 0,        -- round the drive that was recorded: 0 the map as it is, 1 a city
+  scene = 0,        -- round the drive that was recorded: 0 the map as it is, else a number in LANDS
   keep = true,      -- bridges the player placed are remembered and put back
   guard = true,     -- switch off a part that ruins the frame rate
 }
@@ -55,17 +56,25 @@ local DEFAULTS = {
 local BASE_SIZES = { [512] = true, [1024] = true, [2048] = true, [4096] = true, [8192] = true }
 local FINE_SIZES = { [512] = true, [1024] = true, [2048] = true }
 
--- How a road looks and feels. The textures are es_<name>_b, `detail` is the grain close up, `tint` is for roads that can only be coloured.
+-- How a road looks and feels. The textures are es_<name>_b, and es_<name>_d and _nm for what one sees close up, `size` metres wide
+-- (ROAD_LOOKS in tools/make_textures.py). `tint` is for roads that can only be coloured.
 -- `flat` takes the ruts and lumps of the old ground out of the picture.
 local LOOKS = {
-  asphalt = { macro = '0.06 0.08', detail = 'es_stone', size = 2, strength = '0.35 0', grip = 'ASPHALT', flat = true, tint = { 0.55, 0.70, 0.95 } },
-  gravel = { macro = '0.1 0.12', detail = 'es_stone', size = 4, strength = '0.55 0', grip = 'GRAVEL', tint = { 0.85, 1, 1.2 } },
-  soil = { macro = '0.15 0.15', detail = 'es_stone', size = 3, strength = '0.4 0', tint = { 0.55, 0.52, 0.48 } },
-  black = { macro = '0.04 0.05', detail = 'es_stone', size = 1.5, strength = '0.22 0', grip = 'ASPHALT', flat = true, tint = { 0.28, 0.36, 0.52 } },
-  worn = { macro = '0.1 0.1', detail = 'es_crack', size = 5, strength = '0.6 0', grip = 'ASPHALT_OLD', flat = true, tint = { 0.95, 1.15, 1.45 } },
-  red = { macro = '0.07 0.08', detail = 'es_stone', size = 2, strength = '0.35 0', grip = 'ASPHALT', flat = true, tint = { 0.95, 0.52, 0.5 } },
+  asphalt = { macro = '0.05 0.06', size = 3, strength = '1 0.3', grip = 'ASPHALT', flat = true, tint = { 0.5, 0.62, 0.82 } },
+  gravel = { macro = '0.08 0.1', size = 4, strength = '1 0.3', grip = 'GRAVEL', tint = { 0.85, 1, 1.2 } },
+  soil = { macro = '0.12 0.12', size = 6, strength = '1 0.3', tint = { 0.6, 0.57, 0.52 } },
+  mountain = { macro = '0.08 0.08', size = 8, strength = '1 0.35', grip = 'ASPHALT_OLD', flat = true, tint = { 0.85, 1.05, 1.3 } },
+  concrete = { macro = '0.05 0.06', size = 10, strength = '1 0.4', grip = 'ASPHALT', flat = true, tint = { 1.05, 1.25, 1.5 } },
+  cobbles = { macro = '0.05 0.06', size = 3, strength = '1 0.3', grip = 'COBBLESTONE', flat = true, tint = { 0.8, 1, 1.3 } },
+  -- the ground of the lands. The grip stays that of the map, so a drive stays what it was
+  canyon = { macro = '0.06 0.06', size = 7, strength = '1 0.4', flat = true, tint = { 1.3, 0.9, 0.7 } },
+  snow = { macro = '0.03 0.03', size = 9, strength = '1 0.4', flat = true, tint = { 1.6, 1.9, 2.4 } },
+  volcano = { macro = '0.04 0.04', size = 7, strength = '1 0.4', flat = true, tint = { 0.25, 0.3, 0.4 } },
+  dunes = { macro = '0.05 0.05', size = 7, strength = '1 0.4', flat = true, tint = { 1.4, 1.3, 1.1 } },
+  green = { macro = '0.07 0.07', size = 6, strength = '1 0.4', flat = true, tint = { 0.5, 0.75, 0.4 } },
 }
-local ROAD_LOOKS = { 'asphalt', 'gravel', 'soil', 'black', 'worn', 'red' }
+local ROAD_LOOKS = { 'asphalt', 'gravel', 'soil', 'mountain', 'concrete', 'cobbles' }
+local LANDS = { 'canyon', 'snow', 'volcano', 'dunes', 'green' }
 local FLAT = { normalMacroStrength = '0.1 0.1', normalDetailStrength = '0.5 0', aoMacroStrength = '0.2 0.2', aoDetailStrength = '0.2 0' }
 
 local settings = {}
@@ -242,11 +251,11 @@ local function paintPbr(layer, name)
   end
 
   local detail = pixelSize(set, 'detailTexSize')
-  if FINE_SIZES[detail] and look.detail then
-    setTerrainField(layer, 'baseColorDetailTex', ART .. 'terrain/' .. look.detail .. '_b_' .. detail .. '.color.png')
+  if FINE_SIZES[detail] then
+    setTerrainField(layer, 'baseColorDetailTex', ART .. 'terrain/es_' .. name .. '_d_' .. detail .. '.color.png')
     setTerrainField(layer, 'baseColorDetailTexSize', metres(layer, look.size))
     setTerrainField(layer, 'baseColorDetailStrength', look.strength)
-    setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/' .. look.detail .. '_nm_' .. detail .. '.normal.png')
+    setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/es_' .. name .. '_nm_' .. detail .. '.normal.png')
     setTerrainField(layer, 'normalDetailTexSize', metres(layer, look.size))
   end
   if look.flat then
@@ -366,16 +375,32 @@ local function restoreDecalRoads()
   roadDirt, counts.decals = {}, 0
 end
 
-local ground = {}
+local ground, town = {}, {}
+local standing = nil -- the number of the land all the ground looks like, or nil
 
-function ground.key() return settings.roads > 0 and 'roads=' .. settings.roads end
+-- For Endless Summer: while this mod gives the ground the picture of a land, that one leaves the ground and the plants alone
+function M.land() return standing end
+local function tellSummer()
+  local other = extensions and extensions.isExtensionLoaded and extensions.isExtensionLoaded('endlessSummer') and extensions.endlessSummer
+  if other and other.refresh then other.refresh() end
+end
+
+function ground.key()
+  if town.key() and blocked.scene ~= town.key() then return 'land=' .. settings.scene end
+  return settings.roads > 0 and 'roads=' .. settings.roads
+end
 
 function ground.apply()
-  local name = ROAD_LOOKS[settings.roads]
+  local land = active.roads:match('^land=(%d+)')
+  if land then
+    standing = tonumber(land)
+    tellSummer() -- it puts back what the map had, at once
+  end
+  local name = land and LANDS[standing] or ROAD_LOOKS[settings.roads]
   local first, names, sandStays = {}, {}, false -- first: texture set -> the largest material with it
   counts.roads = 0
   for _, layer in ipairs(terrainLayers()) do
-    if layer.road then
+    if layer.road or land then
       local model, done = first[layer.set], nil
       if layer.set == '' then
         done = paintClassic(layer, name)
@@ -388,8 +413,10 @@ function ground.apply()
       if done then
         setGrip(layer, LOOKS[name].grip)
         painted[#painted + 1] = layer
-        counts.roads = counts.roads + 1
-        names[#names + 1] = layer.name
+        if not land then
+          counts.roads = counts.roads + 1
+          names[#names + 1] = layer.name
+        end
       end
     elseif layer.name:lower():find('beach', 1, true) and mapHasWater() then
       sandStays = true
@@ -400,7 +427,7 @@ function ground.apply()
   paintDecalRoads(name, sandStays)
 end
 
-function ground.revert()
+function ground.revert(leaving)
   for i = #saved, 1, -1 do
     local s = saved[i]
     local mat = scenetree.findObjectById(s.id)
@@ -412,6 +439,10 @@ function ground.revert()
   saved, painted = {}, {}
   counts.roads, grounds = 0, ''
   restoreDecalRoads()
+  if standing then
+    standing = nil
+    if not leaving then tellSummer() end
+  end
 end
 
 -- the bridge ------------------------------------------------------------------------------------
@@ -482,10 +513,9 @@ function block.revert(leaving) closed.stop(leaving) end
 
 -- another scene ---------------------------------------------------------------------------------
 
-local town = {}
 -- It stands round what else is there, so with another jump, bridge or closed road it is built again
 function town.key() return settings.scene > 0 and scene.has() and table.concat({ settings.scene, scene.stamp(), tostring(span.key()), tostring(leap.key()), tostring(block.key()) }, ' ') end
-function town.apply() scene.start(function(x, y) return jump.covers(x, y) or closed.covers(x, y) end) end
+function town.apply() scene.start(settings.scene, function(x, y) return jump.covers(x, y) or closed.covers(x, y) end) end
 function town.revert(leaving) scene.stop(leaving) end
 
 -- control -------------------------------------------------------------------------------------
@@ -493,11 +523,11 @@ function town.revert(leaving) scene.stop(leaving) end
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 -- under: they stand on it or round it, so they go before it is built again
 local PARTS = {
-  { name = 'roads', part = ground, label = 'Roads', settings = { roads = true } },
+  { name = 'roads', part = ground, label = 'Ground', settings = { roads = true, scene = true } },
   { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true }, under = { closed = true, scene = true } },
   { name = 'closed', part = block, label = 'Closed road', settings = { closed = true, bridge = true }, under = { scene = true } },
   { name = 'jump', part = leap, label = 'Jump', settings = { jump = true, jumpCount = true, ring = true, track = true }, under = { scene = true } },
-  { name = 'scene', part = town, label = 'City', settings = { scene = true } },
+  { name = 'scene', part = town, label = 'Land', settings = { scene = true } },
 }
 
 local function attempt(what, fn, ...)
@@ -510,7 +540,7 @@ local function attempt(what, fn, ...)
 end
 
 -- What works over several frames, and the name of it in an error
-local WORKERS = { { bridge, 'bridge' }, { closed, 'closed road' }, { jump, 'jump' }, { scene, 'city' } }
+local WORKERS = { { bridge, 'bridge' }, { closed, 'closed road' }, { jump, 'jump' }, { scene, 'land' } }
 local function atWork() return bridge.busy or closed.busy or jump.busy or scene.busy or forest.busy end
 
 local function sendState()
@@ -606,6 +636,10 @@ local function giveUp(fps)
   note(change.part.label, fps, true)
   blocked[change.part.name] = active[change.part.name]
   switchOff(change.part)
+  if change.part.part == town then -- without its mountains the ground goes back too
+    switchOff(PARTS[1])
+    if ground.key() then table.insert(change.todo, 1, PARTS[1]) end
+  end
   attempt('terrain', updateTerrain)
   change.part, change.label = nil, 'Without it'
   restartMeter()
@@ -653,7 +687,7 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { roads = #ROAD_LOOKS, bridge = 8, jump = 2, jumpCount = 12, track = 2, slow = 3, slowTime = 15, scene = 1 }
+local HIGHEST = { roads = #ROAD_LOOKS, bridge = 8, jump = 2, jumpCount = 12, track = 2, slow = 3, slowTime = 15, scene = #LANDS }
 local LOWEST = { jumpCount = 1, track = 1, slowTime = 1 }
 local function clampLevel(key, value) return math.max(LOWEST[key] or 0, math.min(HIGHEST[key], math.floor(value))) end
 
@@ -824,7 +858,7 @@ function M.report()
   log('I', TAG, 'closed road: ' .. (closed.info and string.format('%d m behind the car', closed.info.long) or closed.problem or closedSpot() and 'a place is chosen' or 'none'))
   log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   local d = scene.state()
-  log('I', TAG, 'scene: ' .. (d.metres and string.format('%d m recorded, %d jumps, replay %s, %s houses', d.metres, #(d.jumps or {}), tostring(d.replay), tostring(d.houses)) or 'nothing recorded') .. (d.problem and ', ' .. d.problem or ''))
+  log('I', TAG, 'scene: ' .. (d.metres and string.format('%d m recorded, %d jumps, replay %s, land %s', d.metres, #(d.jumps or {}), tostring(d.replay), tostring(settings.scene)) or 'nothing recorded') .. (d.problem and ', ' .. d.problem or ''))
   for _, st in ipairs(steps) do
     log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))
   end
@@ -834,7 +868,7 @@ end
 
 M.requestState = sendState
 
--- For Endless Summer: this mod still has something to build. It waits, so that no palm grows into a bridge or a house
+-- For Endless Summer: this mod still has something to build. It waits, so that no palm grows into a bridge or a mountain
 function M.starting() return startTimer ~= nil or change ~= nil or atWork() end
 
 -- hooks ---------------------------------------------------------------------------------------
@@ -874,7 +908,7 @@ function M.onUpdate(dtReal, dtSim)
     local paused = simTimeAuthority and simTimeAuthority.getPause()
     jumpBroken = not attempt('jump', jump.watch, dtReal, paused and 0 or dtSim or dtReal, settings.slow, settings.slowTime, settings.mend)
   end
-  if active.scene and not sceneBroken then sceneBroken = not attempt('city', scene.watch, dtReal) end
+  if active.scene and not sceneBroken then sceneBroken = not attempt('land', scene.watch, dtReal) end
   if scene.recording and not sceneBroken then sceneBroken = not attempt('recording', scene.follow, dtSim or dtReal) end
   if jump.changed or closed.changed or scene.changed then
     jump.changed, closed.changed, scene.changed = false, false, false
