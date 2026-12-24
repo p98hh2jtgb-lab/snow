@@ -22,6 +22,7 @@ local placed = require('ge/extensions/endlessRoads/placed')
 local scene = require('ge/extensions/endlessRoads/scene')
 local alive = require('ge/extensions/endlessRoads/alive')
 local meter = require('ge/extensions/endlessRoads/meter')
+local grass = require('ge/extensions/endlessRoads/grass')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
 
 local M = {}
@@ -30,7 +31,7 @@ local TAG = 'endlessRoads'
 local SETTINGS_FILE = 'settings/endlessRoads.json'
 local BEFORE = 'settings/endlessSummer.json' -- from the time when both were one mod, for the places the player chose then
 local ART = '/art/endlessRoads/'
-local VERSION = '2.1.2'         -- same as in ui/modules/apps/EndlessRoads/app.json
+local VERSION = '2.1.3'         -- same as in ui/modules/apps/EndlessRoads/app.json
 local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the frame rate is measured
 local MEASURE_TIME = 1        -- seconds of measuring
 local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
@@ -51,6 +52,8 @@ local DEFAULTS = {
   ring = false,     -- a ring of fire above them
   scene = 0,        -- round the drive that was recorded: 0 the map as it is, else a number in LANDS
   keep = true,      -- bridges the player placed are remembered and put back
+  meadow = 1,       -- how far round the camera grass grows, that of the map and of Endless Summer: 0 as it is, else a number in REACHES of
+                    -- grass.lua. Not called grass, that is a setting of Endless Summer in the file of BEFORE
   smoke = true,     -- above the lava, the meteor and the volcanoes
   guard = true,     -- switch off a part that ruins the frame rate
 }
@@ -448,6 +451,13 @@ function ground.revert(leaving)
   end
 end
 
+-- the grass -------------------------------------------------------------------------------------
+
+local lawn = {}
+function lawn.key() return settings.meadow > 0 and tostring(settings.meadow) end
+function lawn.apply() grass.set(settings.meadow) end
+function lawn.revert() grass.set(0) end
+
 -- the bridge ------------------------------------------------------------------------------------
 
 local span = {}
@@ -527,6 +537,7 @@ function town.revert(leaving) scene.stop(leaving) end
 -- under: they stand on it or round it, so they go before it is built again
 local PARTS = {
   { name = 'roads', part = ground, label = 'Ground', settings = { roads = true, scene = true } },
+  { name = 'grass', part = lawn, label = 'Grass', settings = { meadow = true } },
   { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true }, under = { closed = true, scene = true } },
   { name = 'closed', part = block, label = 'Closed road', settings = { closed = true, bridge = true }, under = { scene = true } },
   { name = 'jump', part = leap, label = 'Jump', settings = { jump = true, jumpCount = true, ring = true, track = true }, under = { scene = true } },
@@ -699,7 +710,7 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { roads = #ROAD_LOOKS, bridge = 8, jump = 2, jumpCount = 12, track = 2, slow = 3, slowTime = 15, scene = #LANDS }
+local HIGHEST = { meadow = 2, roads = #ROAD_LOOKS, bridge = 8, jump = 2, jumpCount = 12, track = 2, slow = 3, slowTime = 15, scene = #LANDS }
 local LOWEST = { jumpCount = 1, track = 1, slowTime = 1 }
 local function clampLevel(key, value) return math.max(LOWEST[key] or 0, math.min(HIGHEST[key], math.floor(value))) end
 
@@ -954,7 +965,7 @@ local function scheduleStart()
   if settings.enabled and not next(active) then startTimer = START_DELAY end
 end
 
-local keepBroken, jumpBroken, sceneBroken = false, false, false
+local keepBroken, jumpBroken, sceneBroken, grassBroken = false, false, false, false
 
 local function work(part, name)
   local err = part.update()
@@ -985,7 +996,7 @@ function M.onUpdate(dtReal, dtSim)
     local paused = simTimeAuthority and simTimeAuthority.getPause()
     jumpBroken = not attempt('jump', jump.watch, dtReal, paused and 0 or dtSim or dtReal, settings.slow, settings.slowTime, settings.mend)
   end
-  if active.scene and not sceneBroken then sceneBroken = not attempt('land', scene.watch, dtReal) end
+  if not grassBroken then grassBroken = not attempt('grass', grass.watch, dtReal) end
   if scene.recording and not sceneBroken then sceneBroken = not attempt('recording', scene.follow, dtSim or dtReal) end
   if meter.busy then
     if change or startTimer or working then meter.stop() -- something is built, that would be measured too
@@ -1039,7 +1050,7 @@ function M.onClientEndMission()
   jump.onLevelEnd()
   closed.onLevelEnd()
   scene.onLevelEnd()
-  jumpBroken, sceneBroken = false, false
+  jumpBroken, sceneBroken, grassBroken = false, false, false
   placed.forgetLevel()
 end
 function M.onExtensionUnloaded()

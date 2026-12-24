@@ -217,6 +217,7 @@
       <div ng-repeat="v in sliders" ng-if="v.page === view.page">
         <h4>{{ v.label }}</h4>
         <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === value(v, $index)}" ng-click="set(v.key, value(v, $index))">{{ name }}</button></div>
+        <p class="note" ng-if="v.note">{{ v.note }}</p>
       </div>
       <div class="row" ng-if="view.page === 'jump' && s.slow"><span>It lasts</span><span class="count"><button ng-click="set('slowTime', s.slowTime - 1)" ng-disabled="s.slowTime <= 1">&minus;</button><b>{{ s.slowTime }} s</b><button ng-click="set('slowTime', s.slowTime + 1)" ng-disabled="s.slowTime >= 15">+</button></span></div>
       <label ng-repeat="w in switches" ng-if="w.page === view.page"><span>{{ w.label }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>

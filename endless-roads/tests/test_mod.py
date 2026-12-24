@@ -1563,6 +1563,112 @@ class ModTest(unittest.TestCase):
             self.assertFalse(self.state().test.busy)
             self.assertLessEqual(hidden(), gone)
 
+    GRASS = 'maxElements', 'radius', 'dissolveRadius', 'shapeCullRadius'
+
+    def covers(self):
+        return {o.name: [o.f[k + '#0'] for k in self.GRASS] for o in self.g.objects.values() if o['class'] == 'GroundCover'}
+
+    def test_less_far_grass_as_much_of_it_near_the_car(self):
+        g = self.cliff(build=False)
+        self.set('meadow', 0)
+        self.settle()
+        self.lua.execute("""createObject('GroundCover', 'forest', { ['maxElements#0'] = '600000', ['radius#0'] = '80', ['dissolveRadius#0'] = '60.5', ['shapeCullRadius#0'] = '75' })
+          createObject('GroundCover', 'small', { ['maxElements#0'] = '5000', ['radius#0'] = '20', ['dissolveRadius#0'] = '10' })
+          createObject('GroundCover', 'bare', { ['radius#0'] = '80' })
+          flushed = 0
+          function flushGroundCoverGrids() flushed = flushed + 1 end""")
+        before, map_ = self.covers(), g.snapshot()
+        for level, reach in ((1, 32), (2, 22), (1, 32)):
+            self.set('meadow', level)
+            self.settle()
+            now = self.covers()
+            many, wide, fade, cull = map(float, now['forest'])
+            self.assertEqual(wide, reach)
+            self.assertAlmostEqual(many / wide ** 2, 600000 / 80 ** 2, delta=0.01 * 600000 / 80 ** 2)  # as dense as before
+            self.assertAlmostEqual(fade / wide, 60.5 / 80, delta=0.01)
+            self.assertAlmostEqual(cull / wide, 75 / 80, delta=0.01)
+            self.assertEqual((now['small'], now['bare']), (before['small'], before['bare']))
+            flushed = g.flushed
+            # it is not planted again and again, and the map is not searched
+            searched, setting = g.calls.search, g.calls.set
+            g.frames(200)
+            self.assertEqual((g.flushed, g.calls.search, g.calls.set), (flushed, searched, setting))
+            self.assertIn('Grass', [s.label for s in self.state().steps.values()])
+        self.lua.execute('M.onEditorBeforeSaveLevel()')  # the map is saved with what it had
+        self.assertEqual(self.covers(), before)
+        self.lua.execute('M.onEditorAfterSaveLevel()')
+        self.settle()
+        self.assertEqual(self.covers()['forest'][1], '32')
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual((g.snapshot(), self.covers(), g.errors()), (map_, before, ''))
+
+    def test_the_grass_of_endless_summer(self):
+        g = self.cliff(build=False)
+        self.both(g)
+        g.A.set('enabled', True)
+        for level, reach in ((1, 45), (2, 55), (3, 70)):
+            g.A.set('grass', level)
+            self.set('meadow', 0)
+            self.rest(g)
+            full = self.covers()
+            self.assertGreaterEqual(len(full), 3)
+            self.assertEqual({float(c[1]) for c in full.values()}, {reach})
+            self.set('meadow', 1)
+            self.rest(g)
+            light = self.covers()
+            self.assertEqual({c[1] for c in light.values()}, {'32'})
+            for name, c in light.items():
+                self.assertAlmostEqual(float(c[0]) / float(full[name][0]), (32 / reach) ** 2, delta=0.01)
+            # it grows its own anew: those get small too
+            g.A.set('flowers', level == 2)
+            self.rest(g)
+            g.frames(10)
+            self.assertEqual({c[1] for c in self.covers().values()}, {'32'})
+            g.A.set('flowers', True)
+            self.rest(g)
+            g.frames(10)
+        # its plants go with it, and without this mod they are what they were
+        self.set('enabled', False)
+        self.rest(g)
+        self.assertEqual(self.covers(), full)
+        self.set('enabled', True)
+        g.A.set('enabled', False)
+        self.rest(g)
+        self.assertEqual((self.covers(), g.errors()), ({}, ''))
+
+    def test_grass_and_a_land(self):
+        """Nothing grows on a land, whatever is clicked, and all comes back as it was"""
+        g = self.drive(begin=False)
+        self.set('meadow', 0)
+        self.lua.execute("createObject('GroundCover', 'forest', { ['maxElements#0'] = '600000', ['radius#0'] = '80', ['dissolveRadius#0'] = '60' })")
+        before = self.covers()
+        g.M.record()
+        g.roll(22, 0, 300, None)
+        g.M.record()
+        self.settle()
+        many = lambda: self.covers()['forest'][0]
+        for level in (1, 0, 2):
+            self.set('meadow', level)
+            self.settle()
+            grown = many()
+            self.set('scene', 4)
+            self.settle()
+            self.assertEqual(many(), '0')
+            for other in (0, 1, 2, level):
+                self.set('meadow', other)
+                self.settle()
+                g.frames(60)
+                self.assertEqual(many(), '0')
+            self.set('scene', 0)
+            self.settle()
+            self.assertEqual(many(), grown)
+        self.set('scene', 4)
+        self.settle()
+        self.set('enabled', False)
+        self.settle()
+        self.assertEqual((self.covers(), g.errors()), (before, ''))
+
     def test_the_smoke_can_be_switched_off(self):
         g = self.cliff(build=False)
         self.lua.execute("""createObject('ParticleEmitterNodeData', 'lightExampleEmitterNodeData1', {}) createObject('ParticleEmitterData', 'BNGP_51', {})

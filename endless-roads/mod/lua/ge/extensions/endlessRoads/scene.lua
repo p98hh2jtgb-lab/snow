@@ -14,6 +14,7 @@ local forest = require('ge/extensions/endlessRoads/forest')
 local clearing = require('ge/extensions/endlessRoads/clearing')
 local placed = require('ge/extensions/endlessRoads/placed')
 local land = require('ge/extensions/endlessRoads/land')
+local grass = require('ge/extensions/endlessRoads/grass')
 local alives = require('ge/extensions/endlessRoads/alive')
 local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
 
@@ -269,48 +270,6 @@ local function wayOf(d)
   return list
 end
 
--- the grass of the map ------------------------------------------------------------------------
-
--- It would grow through rock and lava, so there is none while a land stands: its GroundCover objects may plant nothing. This is what the editor does too
-local grown = {}   -- id -> what one could plant
-local look = 0     -- seconds until it is looked for new ones, as those of Endless Summer
-
-local function shear()
-  local any = false
-  for _, cover in ipairs(util.objectsOf('GroundCover')) do
-    local id = cover:getId()
-    if not grown[id] then
-      grown[id] = cover:getField('maxElements', 0)
-      cover:setField('maxElements', 0, '0')
-      cover:postApply()
-      any = true
-    end
-  end
-  if any and flushGroundCoverGrids then flushGroundCoverGrids() end
-end
-
-local function regrow()
-  if not next(grown) then return end
-  for id, many in pairs(grown) do
-    local cover = scenetree.findObjectById(id)
-    if cover then
-      cover:setField('maxElements', 0, many)
-      cover:postApply()
-    end
-  end
-  grown = {}
-  if flushGroundCoverGrids then flushGroundCoverGrids() end
-end
-
--- Every frame while a land is on
-function M.watch(dt)
-  look = look - dt
-  if stands and look <= 0 then
-    look = 2
-    shear()
-  end
-end
-
 -- the roads painted on the map ----------------------------------------------------------------
 
 local unseen = {} -- ids of those that are out of sight
@@ -339,7 +298,7 @@ end
 
 local function clear()
   stands = false
-  regrow()
+  grass.bare(false)
   showRoads()
   alive.clear()
   local back = clearing.back('scene')
@@ -387,7 +346,8 @@ function M.start(kind, taken)
       return terrain:getHeight(from) or -1000
     end, taken, alive.smoke)
     util.reload()
-    M.info, stands, look = info, true, 0
+    M.info, stands = info, true
+    grass.bare(true) -- it would grow through rock and lava
     log('I', 'endlessRoads', string.format('scene: land %d along %d m, %d squares, %d volcanoes, %d meshes, %d roads and %d things of the map out of sight', kind, d.metres or 0, info.squares, info.tops, shapes.count(), #unseen, clearing.count))
   end)
 end

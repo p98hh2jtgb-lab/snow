@@ -24,7 +24,8 @@ angular.module('beamng.apps').directive('endlessRoads', [function () {
       ]
       scope.sliders = [
         { page: 'jump', key: 'jumpCount', label: 'How many', names: [1, 2, 4, 6, 8, 10, 12], values: [1, 2, 4, 6, 8, 10, 12] },
-        { page: 'jump', key: 'slow', label: 'Slow motion in the air', names: ['Off', '1/2', '1/4', '1/8'] }
+        { page: 'jump', key: 'slow', label: 'Slow motion in the air', names: ['Off', '1/2', '1/4', '1/8'] },
+        { page: 'info', key: 'meadow', label: 'Grass', names: ['Full', 'Light', 'Lightest'], note: 'As thick as before near the car, but none further off than 32 m or 22 m. For the grass of the map and of Endless Summer.' }
       ]
       function tiles(file, list) {
         return list.map(function (t) { return { id: t[0], name: t[1], style: { 'background-image': 'url(' + here + file + t[0] + '.jpg)' } } })
