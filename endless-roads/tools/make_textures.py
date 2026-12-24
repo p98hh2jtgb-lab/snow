@@ -14,6 +14,7 @@ MOD = Path(__file__).resolve().parent.parent / 'mod'
 ART = MOD / 'art/endlessRoads'
 TERRAIN, ROADS, BRIDGE, JUMP, CITY = (ART / name for name in ('terrain', 'roads', 'bridge', 'jump', 'city'))
 APP = MOD / 'ui/modules/apps/EndlessRoads'
+PHOTOS = Path(__file__).resolve().parent / 'photos'
 SUMMER = MOD.parent.parent / 'endless-summer/mod/art/endlessSummer'  # the lava, the grass and the soft shades of the ground are the same
 N = 1024
 rng = np.random.default_rng(7)
@@ -936,39 +937,125 @@ def small_roads():
         img.resize((208, 124), Image.LANCZOS).save(APP / f'road_{i + 1}.jpg', quality=84)
 
 
+def photo(name, even=0.8):
+    """A photograph of the ground, N x N, made tileable: its light is evened out, and its edges are hidden below its own middle"""
+    a = np.asarray(Image.open(PHOTOS / f'{name}.jpg').convert('RGB').resize((N, N), Image.LANCZOS), float)
+    light = gaussian_filter(a.mean(2), 150, mode='reflect')
+    a = a * (1 + even * (light.mean() / light - 1))[..., None]
+    y, x = (np.mgrid[0:N, 0:N] + 0.5) / N
+    edge = np.minimum(np.minimum(x, 1 - x), np.minimum(y, 1 - y))
+    show = np.clip((edge - 0.03 + 0.02 * noise(12)) / 0.09, 0, 1)
+    show = (show * show * (3 - 2 * show))[..., None]
+    return a * show + np.roll(a, (N // 2, N // 2), (0, 1)) * (1 - show)
+
+
+def relief_of(picture, strength):
+    """Its normal map: what is dark lies deep"""
+    grey = picture.mean(2) if picture.ndim == 3 else picture
+    high = gaussian_filter(grey, 1, mode='wrap') - gaussian_filter(grey, 24, mode='wrap')
+    return normals(high / max(1e-6, high.std()) * strength)
+
+
+def put(folder, name, colour, step=3, normal=None):
+    """Writes a picture, in steps of a few shades so the file stays small. normal: its normal map"""
+    save = lambda arr, file, by: Image.fromarray(np.clip(np.round(arr / by) * by, 0, 255).astype(np.uint8), 'RGB').save(folder / file, optimize=True)
+    if colour is not None:
+        save(colour, f'{name}_b.color.png', step)
+    if normal is not None:
+        save(normal, f'{name}_nm.normal.png', 3)
+
+
+def jump_course():
+    """The road after the jump: old cracked asphalt and worn paint, 8 m wide, and the barriers beside it, a red and a white one of 2 m"""
+    global rng
+    rng = np.random.default_rng(211)
+    old = photo('asphalt_old')
+    grey = old.mean(2, keepdims=True)
+    road = (old * 0.35 + grey * 0.65) * 0.62 * (1 + 0.025 * noise(70) + 0.03 * noise(18))[..., None]
+    deep = np.clip((gaussian_filter(grey[..., 0], 14, mode='wrap') - grey[..., 0]) / 46, 0, 1)  # the cracks
+    road *= (1 - 0.55 * deep)[..., None]
+    put(JUMP, 'es_jump_road', road, 3, relief_of(road, 0.62))
+    left = np.clip(1.25 + 0.5 * noise(3) + 0.45 * noise(16) - 2.4 * deep, 0, 1)[..., None]  # of the paint
+    put(JUMP, 'es_jump_line', road * (1 - left) + (np.array((214, 211, 200), float) * (0.9 + 0.1 * grey / grey.mean())) * left)
+
+    high, wide = 512, 1024
+    y, x = (np.mgrid[0:high, 0:wide] + 0.5) / high  # metres, y from the top
+    grain = np.asarray(Image.fromarray(noise(1.2)).resize((wide, high)))
+    blot = np.asarray(Image.fromarray(noise(20)).resize((wide, high)))
+    u = x % 1
+    def box(x0, y0, x1, y1, r):  # distance to a rounded box, below 0 inside
+        dx, dy = np.abs(u - (x0 + x1) / 2) - (x1 - x0) / 2 + r, np.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r
+        return np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - r
+    shade = np.ones_like(u)
+    for x0 in (0.09, 0.39, 0.69):  # three panels pressed into the plastic
+        d = box(x0, 0.22, x0 + 0.22, 0.68, 0.05)
+        shade *= 1 - 0.13 * np.clip(0.5 - d / 0.02, 0, 1) - 0.22 * np.exp(-((d + 0.004) / 0.01) ** 2) * np.clip(0.95 - 2.2 * (y - 0.22), 0, 1) + 0.13 * np.exp(-((d + 0.004) / 0.01) ** 2) * np.clip(2.2 * (y - 0.22) - 0.05, 0, 1)
+    foot = np.minimum(box(0.16, 0.88, 0.36, 1.05, 0.03), box(0.64, 0.88, 0.84, 1.05, 0.03))
+    shade *= 1 - 0.85 * np.clip(0.5 - foot / 0.01, 0, 1)
+    shade *= 1 - 0.3 * np.exp(-((y - 0.815) / 0.008) ** 2) - 0.25 * np.exp(-(np.minimum(u, 1 - u) / 0.012) ** 2)
+    plastic = np.where((x < 1)[..., None], np.array((206, 32, 24), float), np.array((232, 230, 222), float))
+    dirt = np.clip(0.16 + 0.75 * np.clip((y - 0.62) / 0.4, 0, 1) ** 2 + 0.12 * blot + 0.07 * grain, 0, 0.75)[..., None]
+    scratch = np.clip(np.asarray(Image.fromarray(gaussian_filter(rng.standard_normal((N, N)), (0.7, 26), mode='wrap')).resize((wide, high))) * 30 - 2.1, 0, 1)[..., None]
+    plastic = plastic * (1 - dirt * 0.62) + np.array((96, 84, 70), float) * dirt * 0.62
+    plastic = plastic * (1 - 0.45 * scratch) + 60 * 0.45 * scratch
+    put(JUMP, 'es_jump_barrier', plastic * (shade * (1 + 0.02 * grain))[..., None], 2)
+
+
 def jump_tracks():
-    """The two run-ups, 12 m wide and long: a drag strip and the plastic track of a toy car. And two kinds of stripes, 3 m wide"""
+    """The two run-ups. A race track: fresh asphalt with white lines, 10.4 m wide, 12 m long, and its kerbs, 0.8 m by 4 m. And plates of steel, 12 m wide and long.
+    And stripes, 3 m wide"""
     global rng
     rng = np.random.default_rng(141)
-
-    def save(colour, name, step=2):
-        Image.fromarray(np.clip(np.round(colour / step) * step, 0, 255).astype(np.uint8), 'RGB').save(JUMP / f'es_jump_{name}_b.color.png', optimize=True)
-
     y, x = (np.mgrid[0:N, 0:N] + 0.5) / N * 12  # metres
-    grain = noise(1.1)
-    strip = np.array((50, 51, 55), float) * (1 + 0.09 * grain + 0.05 * noise(14))[..., None]
-    for lane in (3, 9):  # rubber on both lanes, two wheels each
-        for side in (-0.8, 0.8):
-            groove = np.exp(-((x - lane - side - 0.06 * noise(50)) / 0.3) ** 2) * (0.75 + 0.15 * noise(26))
-            strip *= (1 - 0.62 * np.clip(groove, 0, 1))[..., None]
-    lines = (np.abs(x - 0.35) < 0.09) | (np.abs(x - 11.65) < 0.09)
-    middle = (np.abs(x - 6) < 0.08) & ((y % 6) < 3.6)
-    strip = np.where(lines[..., None], np.array((226, 226, 220), float) * (1 + 0.03 * grain)[..., None], strip)
-    strip = np.where(middle[..., None], np.array((240, 190, 40), float) * (1 + 0.03 * grain)[..., None], strip)
-    save(strip, 'strip')
+    grain, coarse = noise(0.8), noise(1.7)
 
-    toy = np.array((238, 104, 22), float) * (1 + 0.012 * grain + 0.02 * noise(60))[..., None]
-    for edge in (1.1, 10.9):
-        toy *= (1 - 0.22 * np.exp(-((x - edge) / 0.05) ** 2) + 0.12 * np.exp(-((x - edge - 0.1) / 0.05) ** 2))[..., None]
-    toy = np.where(((y % 12) < 0.1)[..., None], toy * 0.62, toy)  # where two pieces meet
-    stripe = (np.abs(x - 2.3) < 0.14) | (np.abs(x - 9.7) < 0.14)
-    toy = np.where(stripe[..., None], np.array((250, 226, 90), float), toy)
-    save(toy, 'toy')
+    across = x / 12 * 10.4
+    asphalt = np.array((46, 47, 50), float) * (1 + 0.10 * grain + 0.07 * coarse + 0.035 * noise(30))[..., None]
+    asphalt += (np.clip(coarse - 1.7, 0, 1) * 34)[..., None]  # bright stones in it
+    for wheel, much in ((3.35, 0.2), (4.85, 0.26), (5.55, 0.26), (7.05, 0.2)):  # rubber where they all drive
+        asphalt *= (1 - much * np.exp(-((across - wheel - 0.05 * noise(120)) / 0.34) ** 2) * (1 + 0.12 * noise(40)))[..., None]
+    white = np.array((236, 236, 231), float) * (1 + 0.02 * grain + 0.012 * coarse)[..., None]
+    edge = np.clip((0.09 - np.minimum(np.abs(across - 0.28), np.abs(across - 10.12))) / 0.012 + 0.5, 0, 1)
+    dash = np.clip((0.075 - np.abs(across - 5.2)) / 0.012 + 0.5, 0, 1) * np.clip((1.5 - np.abs(y % 6 - 3)) / 0.012 + 0.5, 0, 1)
+    paint_ = np.maximum(edge, dash)[..., None]
+    put(JUMP, 'es_jump_strip', asphalt * (1 - paint_) + white * paint_, 2, normals((0.32 * grain + 0.3 * coarse) * (1 - 0.6 * paint_[..., 0])))
 
-    for name, one, two in (('stripe', (206, 30, 26), (240, 238, 230)), ('hazard', (244, 186, 24), (30, 30, 32))):
-        t = ((x + y) / 12 * 4) % 1
-        edge = np.clip((0.25 - np.abs(t - 0.5)) * 90 + 0.5, 0, 1)[..., None]
-        save((np.array(one, float) * edge + np.array(two, float) * (1 - edge)) * (1 + 0.02 * noise(1.2) + 0.03 * noise(40))[..., None], name)
+    S = 512
+    v, u = (np.mgrid[0:S, 0:S] + 0.5) / S  # u across, v along
+    red = (np.clip((0.25 - np.abs(v - 0.25)) * 400 + 0.5, 0, 1))[..., None]
+    wear = np.asarray(Image.fromarray(noise(9)).resize((S, S)))
+    ridge = 1 - 0.16 * np.exp(-(((v * 40) % 1 - 0.5) / 0.12) ** 2)
+    tyre = 1 - 0.32 * np.exp(-((u - 0.2 - 0.03 * wear) / 0.2) ** 2)
+    kerb = (np.array((204, 24, 22), float) * red + np.array((238, 238, 234), float) * (1 - red)) * (ridge * tyre * (1 + 0.025 * wear))[..., None]
+    put(JUMP, 'es_jump_kerb', kerb, 2)
+
+    # steel plates of 3 m by 2 m with a pattern to hold the tyres, joined by welds and bolts, bright where the wheels go
+    row = np.floor(y / 2)
+    px, py = (x + 1.5 * (row % 2)) % 3, y % 2
+    joint = np.minimum(np.minimum(px, 3 - px), np.minimum(py, 2 - py))
+    plate = rng.normal(0, 1, (6, 4))[(row % 6).astype(int), (np.floor((x + 1.5 * (row % 2)) / 3) % 4).astype(int)]
+    cell = 0.125
+    gx, gy = np.floor(x / cell), np.floor(y / cell)
+    turn = np.where((gx + gy) % 2 == 0, 1, -1)
+    lx, ly = (x / cell) % 1 - 0.5, (y / cell) % 1 - 0.5
+    a_, b_ = (lx + ly * turn) / 1.414, (ly - lx * turn) / 1.414
+    lug = np.clip(1 - np.hypot(a_ / 0.44, b_ / 0.13), 0, 1) ** 0.5 * (joint > 0.09)
+    bolt = np.hypot(np.minimum(px, 3 - px) - 0.17, np.minimum(np.abs(py - 0.2), np.minimum(np.abs(py - 1), np.abs(py - 1.8))))
+    head = np.clip((0.045 - bolt) / 0.012, 0, 1)
+    weld = np.exp(-(joint / 0.018) ** 2)
+    rust = np.clip(noise(26) * 0.5 + noise(6) * 0.25 - 0.62, 0, 1) + 0.45 * np.exp(-(joint / 0.07) ** 2) * np.clip(0.5 + 0.6 * noise(12), 0, 1)
+    shine = sum(np.exp(-((x - w) / 0.5) ** 2) for w in (2.2, 3.8, 5.25, 6.75, 8.2, 9.8))
+    steel = np.array((112, 117, 122), float) * (1 + 0.05 * plate + 0.03 * grain + 0.05 * noise(40) + 0.16 * lug + 0.13 * shine + 0.2 * head)[..., None]
+    rust = np.clip(rust * (1 - 0.6 * shine), 0, 0.8)[..., None]
+    steel = steel * (1 - rust) + np.array((112, 66, 38), float) * (1 + 0.1 * coarse)[..., None] * rust
+    steel *= (1 - 0.55 * weld - 0.35 * np.exp(-((bolt - 0.052) / 0.01) ** 2))[..., None]
+    yellow = np.clip((0.12 - np.minimum(np.abs(x - 0.42), np.abs(x - 11.58))) / 0.015 + 0.5, 0, 1) * np.clip(1.2 + 0.7 * noise(4) - 0.5 * weld, 0, 1)
+    steel = steel * (1 - yellow[..., None]) + np.array((236, 178, 30), float) * (1 + 0.1 * lug + 0.03 * grain)[..., None] * yellow[..., None]
+    put(JUMP, 'es_jump_deck', steel, 3, normals(2.6 * lug + 3.5 * head - 2.2 * weld + 0.2 * grain))
+
+    t = ((x + y) / 12 * 4) % 1
+    edge = np.clip((0.25 - np.abs(t - 0.5)) * 90 + 0.5, 0, 1)[..., None]
+    put(JUMP, 'es_jump_hazard', (np.array((244, 186, 24), float) * edge + np.array((30, 30, 32), float) * (1 - edge)) * (1 + 0.02 * noise(1.2) + 0.03 * noise(40))[..., None], 2)
 
 
 def city():
@@ -1100,6 +1187,7 @@ if __name__ == '__main__':
     bridge()
     jump()
     jump_tracks()
+    jump_course()
     city()
     icon()
     for path in (SUMMER / 'terrain').glob('es_macro_*'):

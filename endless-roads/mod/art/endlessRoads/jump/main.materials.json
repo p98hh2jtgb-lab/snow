@@ -90,25 +90,6 @@
     "annotation": "BUILDINGS",
     "groundType": "METAL"
   },
-  "endlessRoads_jump_grass": {
-    "class": "Material",
-    "name": "endlessRoads_jump_grass",
-    "mapTo": "endlessRoads_jump_grass",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/art/endlessRoads/jump/es_jump_grass_b.color.png",
-        "normalMap": "/art/endlessRoads/jump/es_jump_grass_nm.normal.png",
-        "roughnessFactor": 0.95,
-        "metallicFactor": 0
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "GRASS",
-    "groundType": "GRASS"
-  },
   "endlessRoads_jump_soil": {
     "class": "Material",
     "name": "endlessRoads_jump_soil",
@@ -285,76 +266,17 @@
     "version": 1.5,
     "Stages": [
       {
-        "roughnessFactor": 0.82,
-        "metallicFactor": 0,
         "baseColorMap": "/art/endlessRoads/jump/es_jump_strip_b.color.png",
-        "normalMap": "/art/endlessRoads/bridge/es_bridge_road_nm.normal.png"
+        "normalMap": "/art/endlessRoads/jump/es_jump_strip_nm.normal.png",
+        "roughnessFactor": 0.82,
+        "metallicFactor": 0
       },
       {},
       {},
       {}
     ],
-    "annotation": "ASPHALT",
+    "annotation": "STREET",
     "groundType": "ASPHALT"
-  },
-  "endlessRoads_jump_toy": {
-    "class": "Material",
-    "name": "endlessRoads_jump_toy",
-    "mapTo": "endlessRoads_jump_toy",
-    "version": 1.5,
-    "Stages": [
-      {
-        "roughnessFactor": 0.42,
-        "metallicFactor": 0,
-        "baseColorMap": "/art/endlessRoads/jump/es_jump_toy_b.color.png"
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "ASPHALT",
-    "groundType": "ASPHALT"
-  },
-  "endlessRoads_jump_orange": {
-    "class": "Material",
-    "name": "endlessRoads_jump_orange",
-    "mapTo": "endlessRoads_jump_orange",
-    "version": 1.5,
-    "Stages": [
-      {
-        "roughnessFactor": 0.42,
-        "metallicFactor": 0,
-        "baseColorFactor": [
-          0.82,
-          0.14,
-          0.01,
-          1
-        ]
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "BUILDINGS",
-    "groundType": "ASPHALT"
-  },
-  "endlessRoads_jump_stripe": {
-    "class": "Material",
-    "name": "endlessRoads_jump_stripe",
-    "mapTo": "endlessRoads_jump_stripe",
-    "version": 1.5,
-    "Stages": [
-      {
-        "roughnessFactor": 0.55,
-        "metallicFactor": 0,
-        "baseColorMap": "/art/endlessRoads/jump/es_jump_stripe_b.color.png"
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "BUILDINGS",
-    "groundType": "METAL"
   },
   "endlessRoads_jump_hazard": {
     "class": "Material",
@@ -373,5 +295,150 @@
     ],
     "annotation": "BUILDINGS",
     "groundType": "METAL"
+  },
+  "endlessRoads_jump_road": {
+    "class": "Material",
+    "name": "endlessRoads_jump_road",
+    "mapTo": "endlessRoads_jump_road",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/jump/es_jump_road_b.color.png",
+        "normalMap": "/art/endlessRoads/jump/es_jump_road_nm.normal.png",
+        "roughnessFactor": 0.93,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "STREET",
+    "groundType": "ASPHALT_OLD"
+  },
+  "endlessRoads_jump_line": {
+    "class": "Material",
+    "name": "endlessRoads_jump_line",
+    "mapTo": "endlessRoads_jump_line",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/jump/es_jump_line_b.color.png",
+        "normalMap": "/art/endlessRoads/jump/es_jump_road_nm.normal.png",
+        "roughnessFactor": 0.85,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "STREET",
+    "groundType": "ASPHALT_OLD"
+  },
+  "endlessRoads_jump_barrier": {
+    "class": "Material",
+    "name": "endlessRoads_jump_barrier",
+    "mapTo": "endlessRoads_jump_barrier",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/jump/es_jump_barrier_b.color.png",
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "PLASTIC"
+  },
+  "endlessRoads_jump_kerb": {
+    "class": "Material",
+    "name": "endlessRoads_jump_kerb",
+    "mapTo": "endlessRoads_jump_kerb",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/jump/es_jump_kerb_b.color.png",
+        "roughnessFactor": 0.6,
+        "metallicFactor": 0
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "STREET",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_jump_deck": {
+    "class": "Material",
+    "name": "endlessRoads_jump_deck",
+    "mapTo": "endlessRoads_jump_deck",
+    "version": 1.5,
+    "Stages": [
+      {
+        "baseColorMap": "/art/endlessRoads/jump/es_jump_deck_b.color.png",
+        "normalMap": "/art/endlessRoads/jump/es_jump_deck_nm.normal.png",
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0.55
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "STREET",
+    "groundType": "METAL"
+  },
+  "endlessRoads_jump_steel": {
+    "class": "Material",
+    "name": "endlessRoads_jump_steel",
+    "mapTo": "endlessRoads_jump_steel",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.75,
+        "baseColorFactor": [
+          0.6,
+          0.62,
+          0.65,
+          1
+        ]
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "METAL"
+  },
+  "endlessRoads_jump_pit": {
+    "class": "Material",
+    "name": "endlessRoads_jump_pit",
+    "mapTo": "endlessRoads_jump_pit",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.4,
+        "metallicFactor": 0,
+        "baseColorFactor": [
+          0.25,
+          1,
+          0.4,
+          1
+        ],
+        "emissiveFactor": [
+          0.2,
+          1,
+          0.36
+        ],
+        "emissiveIntensityNits": 900
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
   }
 }

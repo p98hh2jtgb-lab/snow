@@ -1,4 +1,4 @@
--- Endless Roads, in the car: what moves on the way after the big jump, and hits it: hammers, fists and cannon balls.
+-- Endless Roads, in the car: the cannon balls on the way after the big jump, and how they hit it.
 --
 -- To the physics of the game they are not there. So alive.lua tells the car where the ones near it are, as round things with a speed, and
 -- the parts of the car inside one of them are pushed out of it. That dents and turns the car as a real one would.
@@ -13,7 +13,7 @@ local QUIET = 0.6      -- seconds between two sounds
 local things, age, quiet = {}, 0, 0
 local nodes, size = {}, 3
 
--- list: { number, x, y, z, speed x, y, z, radius, kg }, 0 kg for what no car can stop
+-- list: { number, x, y, z, speed x, y, z, radius, kg }
 function M.near(list) things, age = list, 0 end
 
 function M.sound(event, volume)

@@ -1,34 +1,33 @@
--- Endless Roads: the wavy land the car comes down on after the big jump, and that leads down to the bottom.
+-- Endless Roads: the wavy road the car comes down on after the big jump, and that leads down to the bottom.
 --
 -- shape() turns a line along the way into a surface: some smooth metres where the car lands, then one part after the other with waves
--- that tip the car over, now to one side, now to the other, and with things that move on them: hammers that turn, hammers that swing
--- from above, fists that punch, cannons that shoot balls at the car. build() makes it: grass with a track of earth, on rock and on tall
--- piers. What moves is made by alive.lua, the land below by burnt.lua.
+-- that tip the car over, now to one side, now to the other. build() makes it: old cracked asphalt with worn lines, on rock and on tall
+-- piers, with red and white barriers on both sides, and cannons on towers behind them that shoot balls at the car. What moves is made
+-- by alive.lua, the land below by burnt.lua.
 
 local abs, atan2, ceil, cos, floor, max, min, pi, sin, sqrt = math.abs, math.atan2, math.ceil, math.cos, math.floor, math.max, math.min, math.pi, math.sin, math.sqrt
 
 local M = {}
 
-local PART = 40            -- metres of each kind of ground
-local NARROW, WIDE = 9, 18 -- half the width where the car lands and further on
-local DIG = 2.4            -- metres the ground lies above the line, so the waves do not reach what is below it
-local ROW, COLUMNS = 1.25, 24
-local SOLID = 10           -- metres above the ground up to which it is a hill, some more or less so it does not change too often. Higher up it stands on piers
-local THICK = 3            -- metres, there
-local BANK = 2.8           -- metres of its sides that go up
-local KINDS = { 'waves', 'hammers', 'twist', 'cannons', 'swings', 'humps', 'fists', 'twist', 'cannons', 'hammers', 'humps', 'swings' }
+local PART = 40             -- metres of each kind of waves
+local NARROW, WIDE = 12, 21 -- half the width where the car lands and further on, up to the edge behind the barriers
+local BARRIER = 1.5         -- metres from the edge to the middle of the barriers
+local LINE = 2.7            -- and to the white line
+local DIG = 2.4             -- metres the road lies above the line, so the waves do not reach what is below it
+local ROW = 1.25
+local INNER = 10            -- columns of asphalt between the dashes in the middle and a white line
+local EDGE, SIDE = INNER + 1, INNER + 3 -- the columns with the white line and with the earth behind the barriers, counted from the middle
+local MIDDLE = SIDE + 1
+local COLUMNS = 2 * SIDE + 1
+local SOLID = 10            -- metres above the ground up to which it is a hill, some more or less so it does not change too often. Higher up it stands on piers
+local THICK = 3             -- metres, there
+local TARMAC = 8            -- metres of the picture of the asphalt
+local KINDS = { 'waves', 'cannons', 'twist', 'humps', 'cannons', 'slant', 'twist', 'waves', 'cannons', 'ripples', 'humps', 'slant' }
 M.WIDE = WIDE
 
 -- Metres where the car comes down, more behind a wide gap: it is faster there and flies further than it must
 function M.plain(gap) return max(44, 22 + 0.55 * gap) end
 function M.least(plain) return plain + 9 * PART + 8 end -- metres for the first nine kinds
-
--- Which kind of ground lies over which
-local OVER = { dirt = 1, rock = 2, grass = 3 }
-local function under(a, b, c)
-  if OVER[b] < OVER[a] then a = b end
-  return OVER[c] < OVER[a] and c or a
-end
 
 local function smooth(t)
   t = max(0, min(1, t))
@@ -39,7 +38,7 @@ end
 function M.half(d) return NARROW + (WIDE - NARROW) * smooth((d - 24) / 30) end
 
 -- line(d): the height of the way down, `d` metres behind its start. long: metres of it. plain: see above. ends: it comes to the ground there, so it gets level across.
--- Returns surface(d, q), the height q metres to the left of the middle, and kind(d, q), what it is made of: 'dirt', 'grass' or 'rock'
+-- Returns surface(d, q), the height q metres to the left of the middle
 function M.shape(line, long, ends, plain)
   local function part(d) -- which kind, how far into it in metres, how much of it
     local i = floor((d - plain) / PART)
@@ -47,35 +46,27 @@ function M.shape(line, long, ends, plain)
     local t = d - plain - i * PART
     return KINDS[i % #KINDS + 1], t, smooth(t / 6) * smooth((PART - t) / 6) * smooth((long - 10 - d) / 12) * (0.85 + 0.35 * min(1, d / 300))
   end
-  local function surface(d, q)
+  return function(d, q)
     local tail = ends and smooth((long - d) / 9) or 1
     local rough = smooth((d - plain + 4) / 14) * tail
-    local z = line(d) + DIG * rough + (0.05 * sin(d * 0.83 + q * 0.71) + 0.04 * sin(q * 1.3 - d * 0.37 + 2)) * rough
+    local z = line(d) + DIG * rough + (0.05 * sin(d * 0.83 + q * 0.31) + 0.03 * sin(q * 0.9 - d * 0.37 + 2)) * rough
     local kind, t, much = part(d)
     if kind == 'waves' then z = z + 1.15 * much * sin(2 * pi * t / 13.3 + 0.05 * q)
-    elseif kind == 'twist' then z = z + 1.75 * much * sin(2 * pi * t / 16) * max(-1, min(1, q / 6)) + 0.35 * much * sin(2 * pi * t / 8)
-    elseif kind == 'humps' then z = z + 1.05 * much * sin(2 * pi * t / 11.4) * cos(2 * pi * q / 12)
+    elseif kind == 'twist' then z = z + 1.75 * much * sin(2 * pi * t / 16) * max(-1, min(1, q / 8)) + 0.35 * much * sin(2 * pi * t / 8)
+    elseif kind == 'humps' then z = z + 1.0 * much * sin(2 * pi * t / 11.4) * cos(2 * pi * q / 15)
     elseif kind == 'cannons' then z = z + 0.8 * much * sin(2 * pi * t / 20 + 0.12 * q)
-    elseif kind == 'swings' then z = z + 0.55 * much * sin(2 * pi * t / 13.3)
-    elseif kind then z = z + 0.2 * much * sin(2 * pi * t / 10) end
-    local bank = smooth((abs(q) - M.half(d) + BANK) / BANK) * tail
-    if bank > 0 then z = z + bank * (1.3 + 0.7 * rough + (0.25 * sin(d * 0.21 + q) + 0.2 * sin(d * 0.13 + 2)) * min(1, d / 6)) end
+    elseif kind == 'slant' then z = z + 1.0 * much * sin(2 * pi * (t + 0.55 * q) / 15)
+    elseif kind == 'ripples' then z = z + 0.42 * much * sin(2 * pi * t / 6.7) + 0.3 * much * sin(2 * pi * t / 20) end
     return z
   end
-  local function kind(d, q)
-    if abs(q) > M.half(d) - 0.8 + 0.5 * sin(d * 0.5 + q) then return 'rock' end
-    local track = 4.6 + 0.8 * sin(d * 0.19) + 0.5 * sin(d * 0.53 + q)
-    return abs(q - 3.2 * sin(d * 0.045) * smooth((d - plain) / 30)) < track and 'dirt' or 'grass'
-  end
-  return surface, kind
 end
 
--- p: the jump, with first (metres from the car to where this begins), long (metres of it), plain and what shape() gives.
+-- p: the jump, with first (metres from the car to where this begins), long (metres of it), plain and surface.
 -- at(p, s): the frame there. ground(x, y, z): height of what is below z. shapes.pace(): lets the game draw when the time is up.
--- mat: { dirt, grass, rock, stripe, hazard, iron, white, red, blue, rubber, lamp }, the names of the materials. alive: see alive.lua.
--- Leaves behind p.solid(d): whether it is a hill there, and p.gantries: { d, height } of the arches a sign can hang from
+-- mat: { road, line, dirt, rock, barrier, block, stone, iron, dark, wood, red, lava }, the names of the materials. alive: see alive.lua.
+-- Leaves behind p.solid(d): whether it is a hill there
 function M.build(shapes, p, at, ground, mat, alive)
-  local quad, point, box, beam, part, stone, tube, turned = shapes.quad, shapes.point, shapes.box, shapes.beam, shapes.part, shapes.stone, shapes.tube, shapes.turned
+  local quad, point, part, stone, tube, turned = shapes.quad, shapes.point, shapes.part, shapes.stone, shapes.tube, shapes.turned
   local long, first, surface = p.long, p.first, p.surface
   local seed = floor(abs(p.x * 7 + p.y * 13)) % 9973 + 1
   local function rand(a, b) -- the same jump always has the same stones
@@ -87,21 +78,34 @@ function M.build(shapes, p, at, ground, mat, alive)
     return at(p, first + d), surface(d, q or 0)
   end
 
+  -- How far to the left the corners of a row lie, from the right edge to the left one: a narrow column in the middle for the dashes, one at each side for the line
+  local function corners(w)
+    local list, inner = {}, w - LINE - 0.11
+    for k = 0, SIDE do
+      local q
+      if k <= INNER then q = 0.1 + (inner - 0.1) * k / INNER
+      elseif k == EDGE then q = inner + 0.22
+      elseif k == EDGE + 1 then q = w - 0.75
+      else q = w end
+      list[MIDDLE + k], list[MIDDLE - 1 - k] = q, -q
+    end
+    return list
+  end
+
   local rows, n = {}, ceil(long / ROW)
   for i = 0, n do
     local d = min(long, i * ROW)
     local f, w = at(p, first + d), M.half(d)
-    local row = { f = f, d = d, w = w, kinds = {} }
+    local row = { f = f, d = d, w = w }
+    local places = corners(w)
     for k = 0, COLUMNS do
-      local q = w * (2 * k / COLUMNS - 1)
+      local q = places[k]
       local z = surface(d, q)
       local e = 0.6
       local d0, d1 = max(0, d - e), min(long, d + e)
       local along, across = (surface(d1, q) - surface(d0, q)) / (d1 - d0), (surface(d, q + e) - surface(d, q - e)) / (2 * e)
       local l = sqrt(1 + along * along + across * across)
-      local c = point(f, q, 0, z)
-      row.kinds[k] = p.kind(d, q)
-      row[k] = { c, { c[1] / 6, c[2] / 6 }, { -(f.tx * along + f.nx * across) / l, -(f.ty * along + f.ny * across) / l, 1 / l }, q }
+      row[k] = { point(f, q, 0, z), { q / TARMAC, d / TARMAC }, { -(f.tx * along + f.nx * across) / l, -(f.ty * along + f.ny * across) / l, 1 / l }, q }
     end
     row.under = {} -- what is below its sides
     for side = -1, 1, 2 do
@@ -172,20 +176,9 @@ function M.build(shapes, p, at, ground, mat, alive)
     if not shapes.origin() or i == 1 or floor(a.d / 80) ~= floor(rows[max(0, i - 2)].d / 80) then shapes.from({ a.f.x, a.f.y, a.base }) end
     for k = 1, COLUMNS do
       local c1, c2, c3, c4 = a[k - 1], a[k], b[k], b[k - 1]
-      -- where two kinds meet the face is cut from corner to corner, the way that leaves more of the upper one, so there are no steps
-      local k1, k2, k3, k4 = a.kinds[k - 1], a.kinds[k], b.kinds[k], b.kinds[k - 1]
-      if k1 == k2 and k2 == k3 and k3 == k4 then
-        quad(part(mat[k1]), c1[1], c2[1], c3[1], c4[1], c1[2], c2[2], c3[2], c4[2], 0, 0, 1, c1[3], c2[3], c3[3], c4[3])
-      else
-        local x1, x2, y1, y2 = under(k1, k2, k3), under(k1, k3, k4), under(k1, k2, k4), under(k2, k3, k4)
-        if OVER[x1] + OVER[x2] >= OVER[y1] + OVER[y2] then
-          shapes.tri(part(mat[x1]), c1, c2, c3)
-          shapes.tri(part(mat[x2]), c1, c3, c4)
-        else
-          shapes.tri(part(mat[y1]), c1, c2, c4)
-          shapes.tri(part(mat[y2]), c2, c3, c4)
-        end
-      end
+      local off = abs(k - MIDDLE)
+      local material = off == 0 and (a.d + 0.1) % 10 < 5 and mat.line or off == EDGE and mat.line or off == SIDE and mat.dirt or mat.road
+      quad(part(material), c1[1], c2[1], c3[1], c4[1], c1[2], c2[2], c3[2], c4[2], 0, 0, 1, c1[3], c2[3], c3[3], c4[3])
     end
     for side = -1, 1, 2 do
       local a1, a2, a3 = skirt(a, side)
@@ -219,6 +212,40 @@ function M.build(shapes, p, at, ground, mat, alive)
 
   -- What stands on it ---------------------------------------------------------------------------
 
+  -- The barriers: one after the other from the landing to the bottom, a red one, a white one
+  local LONG, GAP = 2, 0.05
+  local OUTLINE = { { 0.31, -0.35, 0 }, { 0.31, 0.2, 0.18 }, { 0.17, 0.46, 0.42 }, { 0.12, 0.98, 0.93 }, { 0.05, 1.05, 1 } } -- half its width, its height, how far up the picture that is
+  local function barrier(d0, side, red)
+    local function ring(d, u)
+      local f, q = at(p, first + d), (M.half(d) - BARRIER) * side
+      local z = surface(d, q)
+      local slope = (surface(d, q + 0.3) - surface(d, q - 0.3)) / 0.6
+      local r = {}
+      for i, o in ipairs(OUTLINE) do
+        for way = -1, 1, 2 do
+          r[i * way] = { point(f, q + o[1] * way - slope * o[2], 0, z + slope * o[1] * way + o[2]), { u, max(0.004, min(0.996, o[3])) } }
+        end
+      end
+      return r, f
+    end
+    local u = red and 0 or 0.5
+    local r0, f = ring(d0, u + 0.002)
+    local r1 = ring(d0 + LONG, u + 0.498)
+    local list = part(mat.barrier)
+    for way = -1, 1, 2 do
+      for i = 2, #OUTLINE do
+        local a1, a2, b1, b2 = r0[(i - 1) * way], r0[i * way], r1[(i - 1) * way], r1[i * way]
+        quad(list, a1[1], b1[1], b2[1], a2[1], a1[2], b1[2], b2[2], a2[2], f.nx * way, f.ny * way, i == 2 and 0 or 0.3)
+      end
+    end
+    local t = #OUTLINE
+    quad(list, r0[-t][1], r0[t][1], r1[t][1], r1[-t][1], r0[-t][2], { r0[t][2][1], 0.97 }, { r1[t][2][1], 0.97 }, r1[-t][2], 0, 0, 1)
+    for e, r in ipairs({ r0, r1 }) do -- its ends, plain red or white
+      local ahead, spot = e == 1 and -1 or 1, { u + 0.25, 0.4 }
+      for i = 2, #OUTLINE do quad(list, r[1 - i][1], r[i - 1][1], r[i][1], r[-i][1], spot, spot, spot, spot, f.tx * ahead, f.ty * ahead, 0) end
+    end
+  end
+
   local function whereIs(x, y) -- metres behind the start of the landing, and to the left
     local dx, dy = x - p.x, y - p.y
     return dx * p.tx + dy * p.ty - first, dy * p.tx - dx * p.ty
@@ -226,6 +253,15 @@ function M.build(shapes, p, at, ground, mat, alive)
   local function floorAt(x, y)
     local d, q = whereIs(x, y)
     if d >= 0 and d <= long and abs(q) < M.half(d) then return surface(d, q) end
+  end
+  -- A ball that comes to the barriers: what is left of its speed. radius: its own
+  local function bounce(x, y, z, vx, vy, radius)
+    local d, q = whereIs(x, y)
+    if d < 0 or d > long then return vx, vy end
+    local side, off = q > 0 and 1 or -1, abs(q) - (M.half(d) - BARRIER - 0.15 - radius)
+    local out = (vy * p.tx - vx * p.ty) * side -- how fast it goes to that side
+    if off < 0 or off > 1.6 or out <= 0 or z > surface(d, q) + 1.05 + radius then return vx, vy end
+    return vx + p.ty * side * out * 1.6, vy - p.tx * side * out * 1.6
   end
   -- Something round from `a` to `b` with rounded ends, r its radius. (sx, sy) is level and across it
   local function capsule(material, a, b, r, sx, sy, sides)
@@ -236,151 +272,118 @@ function M.build(shapes, p, at, ground, mat, alive)
     end
     tube(part(material), points, radii, sides or 12, sx, sy, true)
   end
-  local function ball(c, r, one, two)
+  local function ball(c, r) -- iron with a red belt, so one sees it roll
     local f = at(p, first)
-    for half, material in ipairs({ one, two }) do
+    for i, o in ipairs({ { -90, -26, mat.iron }, { -26, 26, mat.red }, { 26, 90, mat.iron } }) do
       local points, radii = {}, {}
-      for i = 0, 3 do
-        local a = pi * (half - 1 + i / 3) / 2
-        points[i + 1], radii[i + 1] = { c[1], c[2], c[3] - r * cos(a) }, max(0.02, r * sin(a))
+      local steps = i == 2 and 2 or 3
+      for k = 0, steps do
+        local a = (o[1] + (o[2] - o[1]) * k / steps) * pi / 180
+        points[k + 1], radii[k + 1] = { c[1], c[2], c[3] + r * sin(a) }, max(0.02, r * cos(a))
       end
-      tube(part(material), points, radii, 10, f.nx, f.ny)
+      tube(part(o[3]), points, radii, 14, f.nx, f.ny)
     end
   end
 
-  -- An arch of a round bar over the way
-  p.gantries = {}
-  local function arch(d, material)
-    local f, w = at(p, first + d), M.half(d) - 1.6
-    local l, r = surface(d, w), surface(d, -w)
-    local high = max(l, r) + 9.6
-    local points = {}
-    for i = 0, 14 do
-      local a = pi * i / 14
-      local s = sin(a)
-      local foot = l + (r - l) * (1 - cos(a)) / 2 - 0.6
-      points[i + 1] = point(f, w * cos(a), 0, foot + (high - foot) * s ^ 0.55)
-    end
-    tube(part(material), points, 0.6, 10, f.tx, f.ty, true)
-    for way, z in pairs({ [1] = l, [-1] = r }) do box(part(mat.iron), f, w * way, 0, z - 1.2, z + 0.35, 1.9, 1.9, 2) end
-    p.gantries[#p.gantries + 1] = { d, high - 0.5 }
-  end
-
-  -- A hammer with a head at both ends that turns level with the ground, on a drum
-  local function hammer(d, q, speed, phase)
-    local f, z = here(d, q)
-    local slope = (surface(d + 3, q) - surface(d - 3, q)) / 6
-    local l = sqrt(1 + slope * slope)
-    local t, u = { f.tx / l, f.ty / l, slope / l }, { -f.tx * slope / l, -f.ty * slope / l, 1 / l }
-    turned(part(mat.hazard), f, q, 0, z - 0.8, { { 1.15, 0 }, { 1.15, 1.25 }, { 0.75, 1.45 }, { 0.55, 1.5 } }, 12)
-    local c = { f.x + f.nx * q + u[1] * 1.25, f.y + f.ny * q + u[2] * 1.25, z + u[3] * 1.25 }
-    local function on(off, along, up) return { c[1] + f.nx * off + t[1] * along + u[1] * up, c[2] + f.ny * off + t[2] * along + u[2] * up, c[3] + t[3] * along + u[3] * up } end
-    local ARM, heads = 5.4, {}
-    for way = -1, 1, 2 do
-      heads[#heads + 1] = { { f.nx * ARM * way, f.ny * ARM * way, 0 }, 1.15 }
-      heads[#heads + 1] = { { f.nx * ARM * way * 0.55, f.ny * ARM * way * 0.55, 0 }, 0.45 }
-    end
-    alive.mover({ c = c, kind = 'spin', axis = u, speed = speed, phase = phase, heads = heads, make = function()
-      capsule(mat.iron, on(0, 0, -0.35), on(0, 0, 0.75), 0.55, f.nx, f.ny)
-      tube(part(mat.white), { on(-ARM, 0, 0), on(0, 0, 0), on(ARM, 0, 0) }, 0.2, 8, f.tx, f.ty)
-      for way = -1, 1, 2 do capsule(mat.stripe, on(ARM * way, -1.35, 0), on(ARM * way, 1.35, 0), 0.85, f.nx, f.ny) end
-    end })
-  end
-
-  -- A hammer that swings from side to side under a beam
-  local function swing(d, time, phase)
-    local f, z = here(d, 0)
-    local HIGH, ARM, POST = 8.8, 7.3, 9.4
-    for way = -1, 1, 2 do
-      local g = surface(d, POST * way)
-      box(part(mat.iron), f, POST * way, 0, g - 1, g + 0.5, 1.7, 1.7, 2)
-      tube(part(mat.stripe), { point(f, POST * way, 0, g + 0.3), point(f, (POST - 0.7) * way, 0, z + HIGH) }, 0.38, 8, f.tx, f.ty, true)
-    end
-    capsule(mat.iron, point(f, POST + 0.4, 0, z + HIGH), point(f, -POST - 0.4, 0, z + HIGH), 0.42, f.tx, f.ty, 8)
-    alive.mover({ c = point(f, 0, 0, z + HIGH), kind = 'swing', axis = { f.tx, f.ty, 0 }, angle = 1.05, time = time, phase = phase,
-      heads = { { { 0, 0, -ARM }, 1.35 }, { { 0, 0, -ARM * 0.6 }, 0.4 } }, make = function()
-        tube(part(mat.white), { point(f, 0, 0, z + HIGH + 0.5), point(f, 0, 0, z + HIGH - ARM) }, 0.2, 8, f.nx, f.ny)
-        capsule(mat.hazard, point(f, -1.5, 0, z + HIGH - ARM), point(f, 1.5, 0, z + HIGH - ARM), 1.05, f.tx, f.ty)
-      end })
-  end
-
-  -- A fist on a long bar that comes out of a block as soon as a car is in front of it. side: 1 on the left
-  local function fist(d, q, side)
-    local FAR, DEEP = 5, 5.4
-    local f, z = here(d, q * side)
-    local g = min(surface(d, q * side), surface(d, (q + DEEP) * side))
-    box(part(mat.hazard), f, (q + DEEP / 2) * side, 0, g - 1, z + 2.5, DEEP, 2.6, 2)
-    box(part(mat.iron), f, (q + DEEP / 2) * side, 0, z + 2.5, z + 2.75, DEEP + 0.3, 2.9, 3)
-    local c = point(f, (q - 0.4) * side, 0, z + 1.15)
-    local way = { -f.nx * side, -f.ny * side, 0 }
-    local function out(m, up) return { c[1] + way[1] * m, c[2] + way[2] * m, c[3] + (up or 0) } end
-    alive.mover({ c = c, kind = 'punch', way = way, far = FAR, heads = { { { way[1] * 0.4, way[2] * 0.4, 0 }, 1.2 } },
-      sees = function(x, y)
-        local e, o = whereIs(x, y)
-        o = o * side
-        return abs(e - d) < 2.6 and o < q and o > q - FAR - 2.5
-      end, make = function()
-        beam(part(mat.iron), out(-DEEP), out(0), 0.34, 0.34, 3)
-        tube(part(mat.white), { out(-0.35), out(-0.3), out(0.05) }, { 0.1, 0.62, 0.68 }, 12, f.tx, f.ty)
-        tube(part(mat.red), { out(0), out(0.25), out(0.7), out(1.15), out(1.4), out(1.48) }, { 0.72, 0.95, 1.1, 1.0, 0.6, 0.02 }, 14, f.tx, f.ty)
-        capsule(mat.red, point({ x = c[1], y = c[2], tx = way[1], ty = way[2], nx = f.tx, ny = f.ty }, 0.55, 0.25, c[3] + 0.75), point({ x = c[1], y = c[2], tx = way[1], ty = way[2], nx = f.tx, ny = f.ty }, 0.35, 1.05, c[3] + 0.75), 0.36, f.tx, f.ty, 8)
-      end })
-  end
-
-  -- A cannon that turns to the car, on a drum
-  local function cannon(d, q)
-    local f, z = here(d, q)
-    turned(part(mat.stripe), f, q, 0, z - 1, { { 1.7, 0 }, { 1.7, 1.6 }, { 1.35, 1.75 }, { 0.6, 1.8 } }, 14)
-    local c = point(f, q, 0, z + 1.75)
+  -- A cannon on a round tower beside the road. It turns to the car, jumps back when it shoots, and there is fire at its end. side: 1 on the left
+  local BORE, SPOT = 0.92, { 0.5, 0.5 }
+  local function cannon(d, side)
+    local q = (M.half(d) + 1.2) * side
+    local f, z = here(d, (abs(q) - 1.5) * side)
+    local low = ground(f.x + f.nx * (q + 2 * side), f.y + f.ny * (q + 2 * side), z - 0.5)
+    local foot = z - low < 14 and { { 2.75, low - z - 1 }, { 2.5, -0.4 } } or { { 0.3, -7.5 }, { 1.5, -5.2 }, { 2.4, -2.6 }, { 2.5, -0.4 } } -- else it hangs at the side of the road
+    turned(part(mat.block), f, q, 0, z, foot, 16)
+    turned(part(mat.block), f, q, 0, z, { { 2.5, -0.4 }, { 2.5, 1.9 } }, 16)
+    turned(part(mat.stone), f, q, 0, z, { { 2.5, 1.9 }, { 2.95, 2.15 }, { 2.95, 2.55 }, { 2.75, 2.6 }, { 0.05, 2.64 } }, 16)
+    local c = point(f, q, 0, z + 4.15)
     local function on(back, off, up) return point(f, q + off, -back, c[3] + up) end
-    alive.cannon({ c = c, look = atan2(-f.ty, -f.tx), floor = floorAt,
+    local MOUTH = 3.1
+    alive.cannon({ c = c, look = atan2(-f.ty, -f.tx), mouth = MOUTH, floor = floorAt, bounce = bounce,
       sees = function(x, y)
         local e, o = whereIs(x, y)
-        return e > 8 and e < d - 4 and e > d - 80 and abs(o) < WIDE + 1
+        return e > 8 and e < d + 6 and e > d - 95 and abs(o) < WIDE + 1
       end, make = function()
-        tube(part(mat.iron), { on(-1.3, 0, -0.12), on(-1.15, 0, -0.1), on(-0.6, 0, -0.05), on(1.9, 0, 0.35), on(1.95, 0, 0.36), on(2.5, 0, 0.45), on(2.5, 0, 0.45), on(1.6, 0, 0.3) },
-          { 0.05, 0.7, 0.98, 0.9, 1.12, 1.12, 0.84, 0.8 }, 14, f.nx, f.ny)
-        for way = -1, 1, 2 do capsule(mat.red, on(0, 0.95 * way, -0.15), on(0, 1.35 * way, -0.15), 0.72, f.tx, f.ty) end
-      end, ball = function() ball(c, 0.8, mat.red, mat.white) end })
+        -- the barrel, thick at its back, with rings
+        tube(part(mat.iron), { on(-1.95, 0, -0.1), on(-1.9, 0, -0.1), on(-1.6, 0, -0.08), on(-1.5, 0, -0.07), on(-1.25, 0, -0.05), on(-1.1, 0, -0.04), on(0.2, 0, 0.04), on(0.25, 0, 0.04), on(0.5, 0, 0.06), on(0.55, 0, 0.06), on(2.55, 0, 0.18),
+          on(2.62, 0, 0.18), on(MOUTH, 0, 0.21) },
+          { 0.05, 0.28, 0.34, 0.9, 1.16, 1.2, 1.08, 1.17, 1.17, 1.06, 0.96, 1.14, 1.2 }, 16, f.nx, f.ny)
+        for k = 0, 15 do -- and hollow
+          local a0, a1 = 2 * pi * k / 16, 2 * pi * (k + 1) / 16
+          local function rim(back, radius, a_) return on(back, radius * cos(a_), 0.21 + radius * sin(a_)) end
+          local m0, m1 = rim(MOUTH, BORE, a0), rim(MOUTH, BORE, a1)
+          quad(part(mat.iron), rim(MOUTH, 1.2, a0), rim(MOUTH, 1.2, a1), m1, m0, SPOT, SPOT, SPOT, SPOT, -f.tx, -f.ty, 0)
+          local ox, oy, oz = -f.nx * cos((a0 + a1) / 2), -f.ny * cos((a0 + a1) / 2), -sin((a0 + a1) / 2)
+          quad(part(mat.dark), m0, m1, rim(MOUTH - 0.6, BORE, a1), rim(MOUTH - 0.6, BORE, a0), SPOT, SPOT, SPOT, SPOT, ox, oy, oz)
+          if k % 2 == 0 then quad(part(mat.dark), rim(MOUTH - 0.6, BORE, a0), rim(MOUTH - 0.6, BORE, a1), rim(MOUTH - 0.6, BORE, 2 * a1 - a0), on(MOUTH - 0.6, 0, 0.21), SPOT, SPOT, SPOT, SPOT, -f.tx, -f.ty, 0) end
+        end
+        capsule(mat.iron, on(-1.9, 0, -0.1), on(-2.5, 0, -0.12), 0.3, f.nx, f.ny, 10)
+        capsule(mat.iron, on(0, -1.5, -0.05), on(0, 1.5, -0.05), 0.24, f.tx, f.ty, 8)
+        for way = -1, 1, 2 do -- the carriage: two cheeks of wood, two wheels with spokes
+          shapes.beam(part(mat.wood), on(0.7, 1.22 * way, -0.45), on(-2.7, 1.0 * way, -1.2), 0.26, 0.66, 3)
+          local hub, rim = on(0, 1.72 * way, -0.55), {}
+          for k = 0, 16 do
+            local a = 2 * pi * k / 16
+            rim[k + 1] = on(0.98 * cos(a), 1.72 * way, -0.55 + 0.98 * sin(a))
+          end
+          tube(part(mat.wood), rim, 0.17, 6, f.nx, f.ny, true)
+          for k = 0, 4 do
+            local a = pi * k / 5
+            shapes.beam(part(mat.wood), on(0.9 * cos(a), 1.72 * way, -0.55 + 0.9 * sin(a)), on(-0.9 * cos(a), 1.72 * way, -0.55 - 0.9 * sin(a)), 0.13, 0.13, 0)
+          end
+          capsule(mat.iron, { hub[1] - f.nx * 0.24, hub[2] - f.ny * 0.24, hub[3] }, { hub[1] + f.nx * 0.24, hub[2] + f.ny * 0.24, hub[3] }, 0.26, f.tx, f.ty, 10)
+        end
+        capsule(mat.iron, on(0, -1.7, -0.55), on(0, 1.7, -0.55), 0.13, f.tx, f.ty, 6)
+        shapes.beam(part(mat.wood), on(-2.3, -0.95, -1.12), on(-2.3, 0.95, -1.12), 0.4, 0.24, 3)
+      end, ball = function(radius) ball(c, radius) end, fire = function() -- a star of fire at the mouth, seen for a moment
+        for k = 0, 6 do
+          local a = 2 * pi * k / 7
+          local far_, up, off = k % 2 == 0 and 2.6 or 1.7, sin(a), cos(a)
+          tube(part(mat.lava), { on(MOUTH - 0.4, 0.4 * off, 0.2 + 0.4 * up), on(MOUTH + 0.5, 0.75 * off, 0.24 + 0.75 * up), on(MOUTH + far_, 1.35 * off, 0.3 + 1.35 * up) }, { 0.3, 0.55, 0.02 }, 6, f.nx, f.ny)
+        end
+        tube(part(mat.lava), { on(MOUTH - 0.5, 0, 0.2), on(MOUTH + 0.9, 0, 0.26), on(MOUTH + 4.2, 0, 0.5) }, { 0.5, 0.95, 0.02 }, 8, f.nx, f.ny)
+      end })
   end
 
-  local stop = p.ends and long - 14 or long - 6
-  local d = 0
-  while d < stop do -- the edges
-    local f, z = here(d)
-    shapes.from({ f.x, f.y, z })
-    local till = min(stop, d + 60)
-    while d < till do
-      for side = -1, 1, 2 do
-        local d_ = d + rand(0, 4)
-        local g, h = here(d_, (M.half(d) - 0.4) * side)
-        stone(part(mat.rock), g, (M.half(d) - 0.4) * side, 0, h, rand(0.45, d > p.plain and 1.2 or 0.7), rand)
+  local stop = p.ends and long - 9 or long - 4
+  for side = -1, 1, 2 do
+    local k, last = 0, nil
+    for d = 0.3, stop - LONG, LONG + GAP do
+      if floor(d / 60) ~= last then
+        last = floor(d / 60)
+        local f, z = here(d, 0)
+        shapes.from({ f.x, f.y, z })
       end
-      d = d + rand(6, 10)
+      barrier(d, side, k % 2 == 0)
+      k = k + 1
+      shapes.emit()
+    end
+  end
+  -- Stones on the slopes below them
+  for side = -1, 1, 2 do
+    local d, last = rand(2, 9), nil
+    while d < stop do
+      if floor(d / 60) ~= last then
+        last = floor(d / 60)
+        local f, z = here(d, 0)
+        shapes.from({ f.x, f.y, z })
+      end
+      if p.solid(d) then
+        local g = at(p, first + d)
+        local q = (M.half(d) + rand(0.4, 1.8)) * side
+        local h = surface(d, M.half(d) * side) - (abs(q) - M.half(d)) * 1.5
+        stone(part(mat.rock), g, q, 0, h - 0.1, rand(0.35, 0.8), rand)
+      end
+      d = d + rand(9, 16)
       shapes.emit()
     end
   end
   for i = 0, floor((stop - p.plain) / PART) do
     local kind, from = KINDS[i % #KINDS + 1], p.plain + i * PART
-    local f, z = here(from)
-    shapes.from({ f.x, f.y, z })
-    if from + PART < stop then
-      arch(from + 0.5, i % 2 == 0 and mat.stripe or mat.hazard)
-      local way = i % 4 < 2 and 1 or -1
-      if kind == 'hammers' then
-        hammer(from + 10, 5.2 * way, 1.9, 0)
-        hammer(from + 21, -5.2 * way, -2.2, 0.2)
-        hammer(from + 32, 4 * way, 2.4, 0.4)
-      elseif kind == 'swings' then
-        for k = 0, 2 do swing(from + 9 + k * 11, 3.4 - 0.3 * k, k * 0.3) end
-      elseif kind == 'fists' then
-        for k = 0, 4 do fist(from + 7 + k * 6.6, 5.4, (k % 2 == 0 and 1 or -1) * way) end
-      elseif kind == 'cannons' then
-        cannon(from + 35, 12.6)
-        cannon(from + 35, -12.6)
-      elseif kind == 'humps' then
-        hammer(from + 34, 0, 2 * way, 0.1)
-      end
+    if kind == 'cannons' and from + PART < stop then
+      local f, z = here(from)
+      shapes.from({ f.x, f.y, z })
+      cannon(from + 30, 1)
+      cannon(from + 38, -1)
     end
     shapes.emit()
   end
