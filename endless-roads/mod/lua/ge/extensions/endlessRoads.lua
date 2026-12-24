@@ -20,6 +20,8 @@ local forest = require('ge/extensions/endlessRoads/forest')
 local jump = require('ge/extensions/endlessRoads/jump')
 local placed = require('ge/extensions/endlessRoads/placed')
 local scene = require('ge/extensions/endlessRoads/scene')
+local alive = require('ge/extensions/endlessRoads/alive')
+local meter = require('ge/extensions/endlessRoads/meter')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
 
 local M = {}
@@ -28,7 +30,7 @@ local TAG = 'endlessRoads'
 local SETTINGS_FILE = 'settings/endlessRoads.json'
 local BEFORE = 'settings/endlessSummer.json' -- from the time when both were one mod, for the places the player chose then
 local ART = '/art/endlessRoads/'
-local VERSION = '2.1.1'         -- same as in ui/modules/apps/EndlessRoads/app.json
+local VERSION = '2.1.2'         -- same as in ui/modules/apps/EndlessRoads/app.json
 local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the frame rate is measured
 local MEASURE_TIME = 1        -- seconds of measuring
 local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
@@ -49,6 +51,7 @@ local DEFAULTS = {
   ring = false,     -- a ring of fire above them
   scene = 0,        -- round the drive that was recorded: 0 the map as it is, else a number in LANDS
   keep = true,      -- bridges the player placed are remembered and put back
+  smoke = true,     -- above the lava, the meteor and the volcanoes
   guard = true,     -- switch off a part that ruins the frame rate
 }
 
@@ -554,7 +557,7 @@ end
 local function sendState()
   local here = levelLoaded()
   local state = { version = VERSION, counts = counts, grounds = grounds, error = lastError, hidden = hidden, level = here, steps = steps,
-    needsReload = needsReload, busy = change and (change.part and change.part.label or 'FPS') or nil,
+    test = { busy = meter.busy, doing = meter.doing, results = meter.results }, needsReload = needsReload, busy = change and (change.part and change.part.label or 'FPS') or nil,
     bridgeInfo = bridge.info, bridgeProblem = bridge.problem, jumpInfo = jump.info, jumpProblem = jump.problem, jumpBusy = jump.busy, jumpPlace = here and jumpSpot() ~= nil,
     closedInfo = closed.info, closedProblem = closed.problem, closedBusy = closed.busy, closedPlace = here and closedSpot() ~= nil,
     pin = pinHere() ~= nil, drive = here and scene.state() or {}, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
@@ -684,6 +687,7 @@ end
 
 -- `leaving`: the level or the extension goes away, so values go back at once. What the screen shows follows later.
 local function revertAll(leaving)
+  meter.stop()
   change = nil
   for i = #PARTS, 1, -1 do
     local p = PARTS[i]
@@ -719,6 +723,7 @@ local function loadSettings()
   settings.closures = type(file.closures) == 'table' and file.closures or {} -- level -> spot and way of the car in front of the closed road
   settings.jumps = type(file.jumps) == 'table' and file.jumps or {} -- level -> spot and way of its jump
   settings.pins = type(file.pins) == 'table' and file.pins or {} -- level -> place, nose and roof of the car that was pinned
+  alive.showSmoke(settings.smoke)
 end
 
 function M.set(key, value)
@@ -732,6 +737,8 @@ function M.set(key, value)
     return sendState()
   end
   settings[key] = value
+  meter.stop()
+  alive.showSmoke(settings.smoke)
   for _, p in ipairs(PARTS) do
     if p.settings[key] or key == 'enabled' or key == 'guard' then blocked[p.name] = nil end
   end
@@ -849,6 +856,35 @@ function M.pinBack()
   end)
 end
 
+-- The button "Find what costs FPS"
+function M.findCost()
+  if meter.busy then
+    meter.stop()
+    return sendState()
+  end
+  if not levelLoaded() or change or startTimer or atWork() then return end
+  local function ours()
+    local out = {}
+    for _, list in ipairs({ bridge.meshes(), closed.meshes(), scene.meshes() }) do for _, name in ipairs(list) do out[#out + 1] = name end end
+    for _, group in ipairs({ 'track', 'course', 'trains', 'lava', 'cannons' }) do for _, name in ipairs(jump.meshes(group)) do out[#out + 1] = name end end
+    return out
+  end
+  local list = { meter.things('All of Endless Roads', meter.named(ours)) }
+  for _, g in ipairs({ { 'Jump: track and ramp', 'track' }, { 'Jump: trains or lorries', 'trains' }, { 'Jump: road after it', 'course' }, { 'Jump: lava and rocks', 'lava' }, { 'Jump: cannons', 'cannons' } }) do
+    list[#list + 1] = meter.things(g[1], meter.named(function() return jump.meshes(g[2]) end))
+  end
+  list[#list + 1] = meter.things('Bridge', meter.named(bridge.meshes))
+  list[#list + 1] = meter.things('Closed road', meter.named(closed.meshes))
+  list[#list + 1] = meter.things('Land', meter.named(scene.meshes))
+  if settings.smoke then
+    list[#list + 1] = { label = 'Smoke', wait = 6, hide = function() return alive.showSmoke(false) end, show = function() alive.showSmoke(settings.smoke) end }
+  end
+  list[#list + 1] = meter.things('Trees and palms', meter.classes('Forest'))
+  list[#list + 1] = meter.things('Grass and plants', meter.classes('GroundCover'))
+  meter.start(list)
+  sendState()
+end
+
 function M.toggle()
   M.set('enabled', not settings.enabled)
   ui_message('Endless Roads: ' .. (settings.enabled and 'ON' or 'OFF'), 3, TAG)
@@ -951,8 +987,12 @@ function M.onUpdate(dtReal, dtSim)
   end
   if active.scene and not sceneBroken then sceneBroken = not attempt('land', scene.watch, dtReal) end
   if scene.recording and not sceneBroken then sceneBroken = not attempt('recording', scene.follow, dtSim or dtReal) end
-  if jump.changed or closed.changed or scene.changed then
-    jump.changed, closed.changed, scene.changed = false, false, false
+  if meter.busy then
+    if change or startTimer or working then meter.stop() -- something is built, that would be measured too
+    elseif not attempt('FPS test', meter.update, took) then meter.stop() end
+  end
+  if jump.changed or closed.changed or scene.changed or meter.changed then
+    jump.changed, closed.changed, scene.changed, meter.changed = false, false, false, false
     sendState()
   end
   if settings.keep and not keepBroken and levelLoaded() then keepBroken = not attempt('placed bridges', placed.update, dtReal) end

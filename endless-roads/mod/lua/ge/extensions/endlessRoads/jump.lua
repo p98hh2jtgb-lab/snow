@@ -746,11 +746,15 @@ local function build(p, fire)
       break
     end
   end
+  shapes.group('track')
   road(p, p.run, HALF, walls, p.track.solid)
   apron(p, p.run[1], HALF, -1, p.track.road)
+  shapes.group('course')
   course.build(shapes, p, frame, ground, GROUND, alive)
   if p.ends then apron(p, { s = p.stop, z = p.surface(p.long, 0) }, course.half(p.long), 1, GROUND.road) end
+  shapes.group('track')
   furnish(p)
+  shapes.group('trains')
   local first = p.lip + BEFORE
   for i = 1, p.count do
     local f = frame(p, first + (i - 0.5) * trains.PITCH[p.what], i % 2 == 0 and 1 or -1)
@@ -758,8 +762,10 @@ local function build(p, fire)
     trains.build(shapes, p.what, i, f, p.rails, function(x, y) return max(ground(x, y, p.rails - 1.5), p.rails - 250) end)
   end
   emit(true)
+  shapes.group('lava')
   p.lavaAt = burnt.build(shapes, p, p.lip + 1, p.stop + (p.ends and 20 or 30), ground, sea, frame, GROUND, alive)
   if fire then ring(p) end
+  shapes.group('cannons')
   alive.finish()
 end
 
@@ -946,6 +952,9 @@ function M.repair(car)
   asked, stood = 3, 0
   repair.start(car)
 end
+
+-- For meter.lua: the names of its meshes in one of the groups of build()
+function M.meshes(group) return shapes.of(group) end
 
 -- A cannon ball has hit the car, and the push it gave away
 function M.struck(...) alive.struck(...) end

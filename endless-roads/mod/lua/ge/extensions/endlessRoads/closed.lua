@@ -417,4 +417,6 @@ end
 
 function M.onLevelEnd() M.stop(true) end
 
+function M.meshes() return shapes.names() end -- for meter.lua
+
 return M

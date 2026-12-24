@@ -200,6 +200,13 @@
       <div ng-switch-when="info">
         <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
         <div class="bad" ng-if="s.error">{{ s.error }}</div>
+        <h4>What costs FPS?</h4>
+        <button class="wide" ng-class="s.test.busy ? 'live' : 'main'" ng-click="run('findCost')" ng-disabled="!s.level || s.busy">{{ s.test.busy ? 'Stop, testing ' + (s.test.doing || 'all') : 'Find it' }}</button>
+        <p class="note" ng-if="!s.test.results || s.test.busy">Stop the car and look at what is slow. Things vanish for a moment and come back, for about a minute.</p>
+        <div class="steps" ng-if="s.test.results && !s.test.busy">
+          <h4>With everything {{ s.test.results.fps }} FPS. Without:</h4>
+          <div ng-repeat="r in s.test.results.list" ng-class="{off: r.ms >= 1}"><span>{{ r.label }}</span><span>{{ r.fps }} FPS ({{ r.fps >= r.all ? '+' : '' }}{{ r.fps - r.all }})</span></div>
+        </div>
         <h4>Frames per second</h4>
         <div class="steps">
           <div ng-repeat="f in s.steps" ng-class="{off: f.off}"><span>{{ f.label }}{{ f.off ? ' (too slow, off)' : '' }}</span><span>{{ f.fps }}{{ f.wait ? ', GPU ' + f.wait + ' ms' : '' }}</span></div>

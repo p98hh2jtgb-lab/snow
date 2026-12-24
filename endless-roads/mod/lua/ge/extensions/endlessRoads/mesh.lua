@@ -18,6 +18,7 @@ function M.new(prefix, tiled, grain)
   grain = grain or {}
   local self, names = {}, {}
   local parts, triangles, origin, soft, warp = {}, 0, nil, false, nil
+  local group, groups = nil, {} -- what is built now, and the names of the meshes of each group
 
   local function part(material)
     local p = parts[material]
@@ -253,6 +254,10 @@ function M.new(prefix, tiled, grain)
     if soft then obj:setField('collisionType', 0, 'None') end
     scenetree.MissionGroup:addObject(obj)
     names[#names + 1] = name
+    if group then
+      groups[group] = groups[group] or {}
+      table.insert(groups[group], name)
+    end
     obj:createMesh({ list })
     obj:setPosition(vec3(origin[1], origin[2], origin[3]))
     coroutine.yield()
@@ -342,6 +347,12 @@ function M.new(prefix, tiled, grain)
     soft = on
   end
   function self.count() return #names end
+  -- What is built from now on belongs together, for meter.lua. Hands over what came before
+  function self.group(name)
+    emit(true)
+    group = name
+  end
+  function self.of(name) return groups[name] or {} end
 
   -- Takes everything away. What was solid stays solid until be:reloadCollision(). Returns whether there was anything
   function self.clear()
@@ -351,6 +362,7 @@ function M.new(prefix, tiled, grain)
       if obj then obj:delete() end
     end
     names, parts, triangles, origin, soft, warp = {}, {}, 0, nil, false, nil
+    group, groups = nil, {}
     return stood
   end
 

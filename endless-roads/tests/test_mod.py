@@ -1516,6 +1516,69 @@ class ModTest(unittest.TestCase):
             self.assertEqual((g.solidBarrier(), g.hiddenArms(), round(g.barrier(), 2), g.errors()), (0, 0, 0, ''))
             self.lua.execute('extensions = nil')
 
+    def test_the_mod_finds_what_costs_frame_rate(self):
+        g = self.cliff(jump=1, jumpCount=4)
+        self.lua.execute("""createObject('GroundCover', 'meadow', {}) createObject('Forest'):registerObject('wood')
+          createObject('ParticleEmitterNodeData', 'lightExampleEmitterNodeData1', {}) createObject('ParticleEmitterData', 'BNGP_51', {})
+          jumpFile = require('ge/extensions/endlessRoads/jump')
+          function seen(group) local n = 0 for _, name in ipairs(jumpFile.meshes(group)) do if scenetree.findObject(name).hidden ~= true then n = n + 1 end end return n end
+          function low() local n = 0 for _, o in pairs(objects) do if o.class == 'ParticleEmitterNode' and (o.at or o.pos).z < -200 then n = n + 1 end end return n end
+          function frameTime() return 0.008 + (seen('trains') > 0 and 0.006 or 0) + (seen('course') > 0 and 0.002 or 0) + (byName.wood.hidden ~= true and 0.004 or 0) + (g_smoke and low() == 0 and 0.003 or 0) end""")
+        for group in ('track', 'course', 'trains', 'lava', 'cannons'):
+            self.assertGreater(g.seen(group), 0, group)
+        before = g.snapshot()
+        hidden = self.lua.eval("function() local n = 0 for _, o in pairs(objects) do if o.hidden == true then n = n + 1 end end return n end")
+        gone = hidden()
+        g.M.findCost()
+        self.assertTrue(self.state().test.busy)
+        most = 0
+        for _ in range(4000):
+            g.frames(1)
+            most = max(most, hidden())
+            if not self.state().test.busy:
+                break
+        self.assertGreater(most, 20)
+        test = self.state().test
+        self.assertFalse(test.busy)
+        found = {r.label: r.ms for r in test.results.list.values()}
+        self.assertEqual(test.results.fps, 50)
+        self.assertEqual(test.results.list[1].label, 'All of Endless Roads')
+        self.assertEqual(test.results.list[2].label, 'Jump: trains or lorries')
+        self.assertAlmostEqual(found['Jump: trains or lorries'], 6, delta=0.3)
+        self.assertAlmostEqual(found['Trees and palms'], 4, delta=0.3)
+        self.assertAlmostEqual(found['Jump: road after it'], 2, delta=0.3)
+        self.assertAlmostEqual(found['Jump: cannons'], 0, delta=0.3)
+        self.assertNotIn('Bridge', found)  # there is none
+        self.assertEqual((hidden(), g.snapshot(), g.errors()), (gone, before, ''))
+        # stopped half way, by the button, by a setting and by the end of the level
+        for stop in ('M.findCost()', "M.set('slow', 1)", "M.set('jumpCount', 5) frames(3)", 'M.onEditorBeforeSaveLevel()'):
+            self.settle()
+            g.M.findCost()
+            for _ in range(400):
+                g.frames(1)
+                if hidden() > gone:
+                    break
+            self.assertGreater(hidden(), gone, stop)
+            self.lua.execute(stop)
+            self.assertFalse(self.state().test.busy)
+            self.assertLessEqual(hidden(), gone)
+
+    def test_the_smoke_can_be_switched_off(self):
+        g = self.cliff(build=False)
+        self.lua.execute("""createObject('ParticleEmitterNodeData', 'lightExampleEmitterNodeData1', {}) createObject('ParticleEmitterData', 'BNGP_51', {})
+          function columns() local up, down = 0, 0 for _, o in pairs(objects) do if o.class == 'ParticleEmitterNode' then if (o.at or o.pos).z < -200 then down = down + 1 else up = up + 1 end end end return up, down end""")
+        self.set('smoke', False)
+        g.M.jumpHere()
+        self.settle()
+        self.assertEqual(g.columns(), (0, 2))
+        self.set('smoke', True)
+        self.assertEqual(g.columns(), (2, 0))
+        self.set('smoke', False)
+        self.assertEqual(g.columns(), (0, 2))
+        self.set('jump', 0)
+        self.settle()
+        self.assertEqual(g.columns(), (0, 0))
+
     def test_the_jump_goes_away_during_a_repair(self):
         g = self.cliff(jumpCount=4)
         self.lua.execute('Engine = { Audio = { playOnce = function() end } } hops = 0 M.repair(car:getId())')

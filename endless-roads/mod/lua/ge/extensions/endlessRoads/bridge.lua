@@ -1496,4 +1496,6 @@ function M.onLevelEnd()
   known, terrain = nil, nil
 end
 
+function M.meshes() return shapes.names() end -- for meter.lua
+
 return M

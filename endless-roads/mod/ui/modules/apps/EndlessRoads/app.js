@@ -19,6 +19,7 @@ angular.module('beamng.apps').directive('endlessRoads', [function () {
         { page: 'bridges', key: 'keep', label: 'Remember them' },
         { page: 'jump', key: 'mend', label: 'Repair cars at the start' },
         { page: 'jump', key: 'ring', label: 'Glowing ring to fly through' },
+        { page: 'info', key: 'smoke', label: 'Smoke' },
         { page: 'info', key: 'guard', label: 'Protect my FPS' }
       ]
       scope.sliders = [
@@ -53,7 +54,7 @@ angular.module('beamng.apps').directive('endlessRoads', [function () {
       scope.set = function (key, value) {
         bngApi.engineLua('extensions.endlessRoads.set("' + key + '", ' + value + ')')
       }
-      // one of the buttons: jumpHere, jumpStart, closeHere, forget, record, play, sceneStart, pin, pinBack
+      // one of the buttons: jumpHere, jumpStart, closeHere, forget, record, play, sceneStart, pin, pinBack, findCost
       scope.run = function (what) {
         bngApi.engineLua('extensions.endlessRoads.' + what + '()')
       }

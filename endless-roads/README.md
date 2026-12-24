@@ -63,7 +63,7 @@ One drive is kept for each map, in `settings/endlessRoads_scenes.json`.
 
 ## If something looks wrong
 
-The page **Info** has the frame rate after each part, measured once. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). For more, run `extensions.endlessRoads.report()` in the console (GE Lua). It writes what the mod sees on this map to `beamng.log`.
+The page **Info** has the frame rate after each part, measured once. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). **Find it** hides one thing after the other for a moment (track, trains, road, lava, cannons, bridge, land, smoke, trees, grass) and lists the frame rate without each, the dearest first; nothing is built or deleted. **Smoke** switches off all smoke of the mod. For more, run `extensions.endlessRoads.report()` in the console (GE Lua). It writes what the mod sees on this map to `beamng.log`.
 
 ## Development
 

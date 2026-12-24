@@ -27,6 +27,21 @@ local KICK, KICKED = 0.75, 0.9 -- metres a cannon jumps back when it shoots, and
 local FIRE = 0.09       -- seconds one sees the fire
 local AWAY = 500        -- metres below everything: there the fire waits, and the barrier while the physics are read anew
 
+-- All smoke there is: { name of its emitter, x, y, z }. Out of sight it rises far below
+local columns, shown = {}, true
+function M.showSmoke(on)
+  shown = on
+  local any = false
+  for _, s in ipairs(columns) do
+    local obj = scenetree.findObject(s[1])
+    if obj then
+      any = true
+      obj:setPosition(vec3(s[2], s[3], s[4] - (on and 0 or AWAY)))
+    end
+  end
+  return any
+end
+
 local function moveTo(obj, x, y, z, n, a)
   local s = -sin(a / 2)
   obj:setPosRot(x, y, z, n[1] * s, n[2] * s, n[3] * s, cos(a / 2))
@@ -118,7 +133,8 @@ function M.new(shapes, prefix)
       obj:registerObject(name)
       scenetree.MissionGroup:addObject(obj)
       smokes[#smokes + 1] = name
-      obj:setPosition(vec3(c[1], c[2], c[3]))
+      obj:setPosition(vec3(c[1], c[2], c[3] - (shown and 0 or AWAY)))
+      columns[#columns + 1] = { name, c[1], c[2], c[3] }
     end)
     if not ok then
       log('W', 'endlessRoads', 'smoke: ' .. tostring(err))
@@ -224,6 +240,7 @@ function M.new(shapes, prefix)
     for _, name in ipairs(smokes) do
       local obj = name and scenetree.findObject(name)
       if obj then obj:delete() end
+      for i = #columns, 1, -1 do if columns[i][1] == name then table.remove(columns, i) end end
     end
     cannons, balls, smokes, later, arms, told = {}, {}, {}, {}, {}, false
   end
