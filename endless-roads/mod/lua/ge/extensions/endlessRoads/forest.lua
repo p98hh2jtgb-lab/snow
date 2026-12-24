@@ -1,6 +1,6 @@
 -- Endless Roads: takes the trees and all else that comes from a forest off a piece of ground, and puts it back.
 --
--- Two may ask for it at once, the big jump and the city, so each has a name. With Endless Summer on, that one does the work: it knows
+-- Two may ask for it at once, the big jump and a land, so each has a name. With Endless Summer on, that one does the work: it knows
 -- which trees of the map it has taken out itself, and its palms must not grow there either.
 
 local util = require('ge/extensions/endlessRoads/util')

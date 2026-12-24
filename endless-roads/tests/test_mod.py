@@ -1198,11 +1198,13 @@ class ModTest(unittest.TestCase):
     def test_textures_have_the_size_their_name_says(self):
         self.start()
         lua = self.source
-        for kind in ('asphalt', 'gravel', 'soil', 'black', 'worn', 'red'):
+        looks = re.findall(r"'(\w+)'", ''.join(re.search(rf'local {name} = (.*)', lua)[1] for name in ('ROAD_LOOKS', 'LANDS')))
+        self.assertEqual(len(looks), 11)
+        for kind in looks:
             for size in re.findall(r'\[(\d+)\]', re.search(r'BASE_SIZES = (.*)', lua)[1]):
                 self.check(f'es_{kind}_b_{size}.color.png', size)
         for size in re.findall(r'\[(\d+)\]', re.search(r'FINE_SIZES = (.*)', lua)[1]):
-            for name in ('macro_b_{}.color', 'stone_b_{}.color', 'stone_nm_{}.normal', 'crack_b_{}.color', 'crack_nm_{}.normal'):
+            for name in ('macro_b_{}.color', *(f'{kind}_{end}' for kind in looks for end in ('d_{}.color', 'nm_{}.normal'))):
                 self.check(f'es_{name.format(size)}.png', size)
 
     def check(self, name, size):

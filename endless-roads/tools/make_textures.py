@@ -927,7 +927,7 @@ def jump_ground():
 
 
 def jump_ruins():
-    """What stands about on the hard ground and in the scenes: burnt rock with fire in its cracks, concrete, the signs of a closed road"""
+    """What stands about behind the jump and on a closed road: burnt rock with fire in its cracks, concrete, the signs of a closed road"""
     global rng
     rng = np.random.default_rng(97)
 
@@ -990,7 +990,7 @@ def jump():
     jump_signs()
     jump_lava()
     jump_ground()
-    jump_ruins()  # es_jump_comic_b and _o are drawn pictures, put together once and not made here
+    jump_ruins()
 
 
 def small_roads():

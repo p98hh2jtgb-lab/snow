@@ -1,4 +1,4 @@
--- Endless Roads: takes the map's own houses, walls, fences and things off the ground below the jump or the city, and puts them back.
+-- Endless Roads: takes the map's own houses, walls, fences and things off the ground below the jump or a land, and puts them back.
 --
 -- They are only hidden and made to let a car through, nothing is deleted. What is as large as a hill, or carries the ground itself, stays.
 

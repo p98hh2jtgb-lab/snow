@@ -97,8 +97,8 @@
     "version": 1.5,
     "Stages": [
       {
-        "baseColorMap": "/art/endlessRoads/terrain/es_gravel_b_1024.color.png",
-        "normalMap": "/art/endlessRoads/terrain/es_stone_nm_1024.normal.png",
+        "baseColorMap": "/art/endlessRoads/roads/es_road_gravel_b.color.png",
+        "normalMap": "/art/endlessRoads/terrain/es_gravel_nm_1024.normal.png",
         "roughnessFactor": 0.95,
         "metallicFactor": 0
       },
@@ -128,31 +128,6 @@
     "annotation": "NATURE",
     "groundType": "DIRT"
   },
-  "endlessRoads_jump_mud": {
-    "class": "Material",
-    "name": "endlessRoads_jump_mud",
-    "mapTo": "endlessRoads_jump_mud",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/art/endlessRoads/jump/es_jump_dirt_b.color.png",
-        "normalMap": "/art/endlessRoads/jump/es_jump_dirt_nm.normal.png",
-        "baseColorFactor": [
-          0.42,
-          0.36,
-          0.32,
-          1
-        ],
-        "roughnessFactor": 0.4,
-        "metallicFactor": 0
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "NATURE",
-    "groundType": "MUD"
-  },
   "endlessRoads_jump_rock": {
     "class": "Material",
     "name": "endlessRoads_jump_rock",
@@ -171,31 +146,6 @@
     ],
     "annotation": "NATURE",
     "groundType": "ROCK"
-  },
-  "endlessRoads_jump_log": {
-    "class": "Material",
-    "name": "endlessRoads_jump_log",
-    "mapTo": "endlessRoads_jump_log",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/art/endlessRoads/bridge/es_bridge_wood_b.color.png",
-        "normalMap": "/art/endlessRoads/bridge/es_bridge_wood_nm.normal.png",
-        "baseColorFactor": [
-          0.5,
-          0.46,
-          0.42,
-          1
-        ],
-        "roughnessFactor": 0.95,
-        "metallicFactor": 0
-      },
-      {},
-      {},
-      {}
-    ],
-    "annotation": "NATURE",
-    "groundType": "WOOD"
   },
   "endlessRoads_jump_crust": {
     "class": "Material",

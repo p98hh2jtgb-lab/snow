@@ -1,10 +1,10 @@
 # Endless Roads
 
-BeamNG.drive mod for videos: a new look for any bridge, a road closed by a meteor, a big jump over trains with a wavy course full of moving things behind it, new surfaces for dirt roads, and a city that is built round the drive you recorded. Everything goes back when it is switched off.
+BeamNG.drive mod for videos: a new look for any bridge, a road closed by a meteor, a big jump over trains with a broken road and cannons behind it, real surfaces for dirt roads, five lands that rise round the drive you recorded, and a pin that brings your car back. Everything goes back when it is switched off.
 
 It was a part of [Endless Summer](../endless-summer) until 1.9. Each works without the other, and both can be on together. The code and textures are written from scratch.
 
-**Status: 2.0, not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). The bridges, the jump, the slow motion and the closed road of Endless Summer 1.9 worked in the game.
+**Status: 2.1, not tried in the game yet** (only against the fake engine in `tests/`, in a browser and in ray-traced pictures). The bridges, the jump, the slow motion and the closed road of Endless Summer 1.9 worked in the game.
 
 ## Install
 
@@ -14,9 +14,13 @@ It was a part of [Endless Summer](../endless-summer) until 1.9. Each works witho
 
 Places and settings of Endless Summer 1.9 are taken over the first time.
 
+## The pin
+
+**Save this place** keeps where the car stands and how. **Back to it** brings the car back there at any time, repaired. One place for each map, kept after the game is closed. Both work while the mod is switched off, and both can get a key under Options > Controls > Gameplay.
+
 ## Bridges
 
-- **Close it here**: stop on a road first. White start lines in front of the car, low barriers and a ROAD CLOSED board behind it, and behind those a smoking meteor in a crater. 2.0 has no flames any more, more room behind the car, lower barriers and far fewer triangles, because this scene cost too many frames.
+- **Close it here**: stop on a road first. White start lines in front of the car, low barriers and a ROAD CLOSED board behind it, and behind those a smoking meteor in a crater.
 - **The bridge under my car** gets one of eight looks: old stone, red brick, royal, seaside, timber, Japan garden, racing, night lights. The bridge itself is not moved or changed, the new parts lie round it. No other bridge changes.
 - **Remember them**: bridges put on a map with the World Editor come back after **Clear Cache**. The list lies in `settings/endlessRoads_bridges.json`.
 
@@ -25,26 +29,26 @@ Places and settings of Endless Summer 1.9 are taken over the first time.
 1. Stop where the start should be, with the nose of the car where you want to jump. Flat ground works too.
 2. Press **Build it here**. **Speed you need** is in the panel and on the sign before the ramp.
 
-- **Harder than in 1.9:** the ramp is lower, so the car has to be faster. For 6 trains the sign says 150 km/h (it was 115), for 12 trains 205 (it was 150). Below some 93 % of that it does not get across.
-- **Two new tracks up to the ramp:** a drag strip with concrete walls, or the orange plastic track of a toy car.
-- **A wavy course after the jump** instead of the wrecked ridge: green hills and dips where a car rolls over easily, 410 m at least, down to the bottom. Hammers turn and swing over it, fists come out of blocks when a car is in front of them, and cannons aim at the car and shoot balls at it. All of them really push and dent the car.
-- **Slow motion in the air**, and for how many seconds. **Repair cars at the start**: a broken car that comes to the START is made whole and rolls on, and REPAIRED! bursts out on the screen, also while the panel is hidden.
+- **Two tracks up to the ramp:** a race track with fresh asphalt and red and white kerbs, or rusty plates of steel on a red lattice.
+- **The start:** drive onto the green frame before the barrier. A broken car is made whole there in half a second (**Repair cars at the start**), then the barrier opens. It closes again behind the car.
+- **After the jump** comes a wide, wavy road of old cracked asphalt with red and white water barriers on both sides. Cannons aim at the car and shoot heavy balls at it. They push and dent the car.
+- **Slow motion in the air**, and for how many seconds.
 - After a jump the metres stand on the screen. A car that falls into the lava blows up.
 - Trees, houses and walls of the map in the way are hidden for as long as the jump stands. Nothing is deleted.
 
 ## Roads
 
-Dirt roads become **asphalt**, **fresh black**, **cracked** or **red** asphalt, **gravel** or **soil**, or stay as they are. The tyres get the grip that goes with it. The dirt drawn on the ground as decal roads gets the same colour.
+Dirt roads become **asphalt**, **gravel**, **soil**, a **mountain** road of old cracked asphalt, **concrete** or **cobbles**, or stay as they are. The tyres get the grip that goes with it. The dirt drawn on the ground as decal roads gets the same surface.
 
 ## Scene
 
-Builds another place round exactly the same drive. The first one is a **city**.
+Puts another land round exactly the same drive: **red canyon**, **snow peaks**, **volcanoes**, **golden dunes** or **green mountains**.
 
 1. Press **Start recording**, drive and jump as you like (30 m to 3 km), press the button again. The mod keeps where the wheels went, each jump and what the car hit. The game records its own replay at the same time.
-2. Choose **City**. A street lies where the car drove, houses, shops, lamps and parked cars stand along it. The map's trees, houses and grass there go away while the city is on.
-3. **Play my drive** plays the replay in the city: every jump is exactly the same. Or press **Car to the start** and drive it yourself.
+2. Choose a land. Mountains rise on both sides of the way, up to 190 m from it, and all the ground of the map gets the same picture, so there is no edge to see. The map's trees, houses, grass and painted roads near the way go away while the land is there.
+3. **Play my drive** plays the replay in that land: every jump is exactly the same. Or press **Car to the start** and drive it yourself.
 
-The ground under the wheels stays the one of the map, so the car jumps as it did before. The street is only to be seen, 6 cm above it. That also means: hills of the map stay, so open places look best, and where the car hit something of the map there is a concrete column in the street.
+The ground under the wheels stays the one of the map, with its shape and its grip, so the car jumps as it did before. That also means: hills and cliffs of the map stay. Where the car hit something of the map there is a rock. Endless Summer leaves the ground and the plants alone as long as a land is there.
 
 One drive is kept for each map, in `settings/endlessRoads_scenes.json`.
 
@@ -64,9 +68,9 @@ The page **Info** has the frame rate after each part, measured once. A part that
 ## Development
 
 ```
-python3 tools/make_textures.py   # redraw the textures (numpy, scipy, pillow), needs ../endless-summer
+python3 tools/make_textures.py   # redraw the textures (numpy, scipy, pillow, pyoxipng), needs ../endless-summer
 python3 tests/test_mod.py        # tests (lupa, pillow), one of them with ../endless-summer
 python3 tools/build.py           # make EndlessRoads.zip
 ```
 
-How to point the lamps of the bridge was learned from [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth) (MIT). No code was copied.
+How to point the lamps of the bridge was learned from [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth) (MIT). No code was copied. The photographs in `tools/photos` were made with an image generator.

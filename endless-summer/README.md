@@ -4,11 +4,13 @@ BeamNG.drive mod that turns any map into a green summer jungle or a golden autum
 
 The code and textures are written from scratch. The palms and leafy plants are the game's own, from Jungle Rock Island, the autumn trees from East Coast USA. They are used by path, not copied into the mod.
 
-Bridges, the big jump, the roads and the city are a mod of their own since 2.0: **[Endless Roads](../endless-roads)**. Each works without the other. With both, they keep out of each other's way: no palm grows into a bridge, a jump or a house.
+Bridges, the big jump, the roads and the lands are a mod of their own since 2.0: **[Endless Roads](../endless-roads)**. Each works without the other. With both, they keep out of each other's way: no palm grows into a bridge or a jump, and while a land of Endless Roads stands, this one leaves the ground and the plants alone.
 
-**Status: 2.0, not tried in the game yet as two mods** (only against the fake engine in `tests/`, and in a browser). What it does is what 1.9 did. 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod.
+**Status: 2.1, not tried in the game yet** (only against the fake engine in `tests/`, and in a browser). What it does is what 1.9 did. 1.5 ran at 106 FPS on an 8 GB card, 108 without the mod.
 
-New in 2.0:
+New in 2.1: it steps back while Endless Roads shows one of its lands, and comes back after it.
+
+Since 2.0:
 
 - Only **Weather**, **Nature** and **Info** are left in the panel. Rivers and tyre tracks are on the page **Nature**.
 - The mod does not touch dirt roads, bridges or anything else you drive on. Your places and looks from 1.9 go over to Endless Roads by themselves.
@@ -65,7 +67,7 @@ The parts come on one after the other and the frame rate is measured after each.
 
 1. Close the game. Delete every older `EndlessSummer` zip from the game's `mods` folder, also copies like `EndlessSummer (1).zip`, and put the new one there. Do not unpack it.
 2. Load a map, open UI Apps, add **Endless Summer**.
-3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 2.0**.
+3. Press the switch at the top right of the panel. The parts come one by one, about 2 seconds each. The page **Info** must say **Version 2.1**.
 
 Numpad 5 shows and hides the panel. A key that switches the summer on and off can be bound under Options > Controls > Gameplay.
 
