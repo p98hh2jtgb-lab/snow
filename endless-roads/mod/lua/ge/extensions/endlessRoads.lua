@@ -543,13 +543,21 @@ end
 local WORKERS = { { bridge, 'bridge' }, { closed, 'closed road' }, { jump, 'jump' }, { scene, 'land' } }
 local function atWork() return bridge.busy or closed.busy or jump.busy or scene.busy or forest.busy end
 
+-- The place on this map the player pinned: { x, y, z, nose x, y, z, roof x, y, z }, or nil
+local function pinHere()
+  local pin = levelLoaded() and settings.pins[getMissionFilename()]
+  if type(pin) ~= 'table' or #pin ~= 9 then return nil end
+  for i = 1, 9 do if type(pin[i]) ~= 'number' then return nil end end
+  return pin
+end
+
 local function sendState()
   local here = levelLoaded()
   local state = { version = VERSION, counts = counts, grounds = grounds, error = lastError, hidden = hidden, level = here, steps = steps,
     needsReload = needsReload, busy = change and (change.part and change.part.label or 'FPS') or nil,
     bridgeInfo = bridge.info, bridgeProblem = bridge.problem, jumpInfo = jump.info, jumpProblem = jump.problem, jumpBusy = jump.busy, jumpPlace = here and jumpSpot() ~= nil,
     closedInfo = closed.info, closedProblem = closed.problem, closedBusy = closed.busy, closedPlace = here and closedSpot() ~= nil,
-    drive = here and scene.state() or {}, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
+    pin = pinHere() ~= nil, drive = here and scene.state() or {}, placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessRoadsState', state)
 end
@@ -710,6 +718,7 @@ local function loadSettings()
   settings.bridges = type(file.bridges) == 'table' and file.bridges or {} -- level -> spot on its bridge
   settings.closures = type(file.closures) == 'table' and file.closures or {} -- level -> spot and way of the car in front of the closed road
   settings.jumps = type(file.jumps) == 'table' and file.jumps or {} -- level -> spot and way of its jump
+  settings.pins = type(file.pins) == 'table' and file.pins or {} -- level -> place, nose and roof of the car that was pinned
 end
 
 function M.set(key, value)
@@ -806,6 +815,38 @@ function M.sceneStart() attempt('scene', scene.toStart) end
 function M.forget()
   attempt('placed bridges', placed.forget)
   sendState()
+end
+
+-- The pin: the button or the key saves where the car stands and how, another one brings it back there, whole. One for each map, kept
+-- in the settings. It has nothing to do with the rest, so it also works while the mod is off.
+local function watchingReplay() return core_replay and core_replay.state and core_replay.state.state == 'playback' end
+
+function M.pin()
+  local car = levelLoaded() and be:getPlayerVehicle(0)
+  if not car or watchingReplay() then return end
+  local p, d, u = car:getPosition(), car:getDirectionVector(), car:getDirectionVectorUp()
+  if u.z < 0.5 then -- on its side or its roof: it comes back on its wheels
+    local l = math.sqrt(d.x * d.x + d.y * d.y)
+    if l < 0.1 then d, l = { x = 0, y = 1 }, 1 end
+    d, u = { x = d.x / l, y = d.y / l, z = 0 }, { x = 0, y = 0, z = 1 }
+  end
+  settings.pins[getMissionFilename()] = { p.x, p.y, p.z, d.x, d.y, d.z, u.x, u.y, u.z }
+  jsonWriteFile(SETTINGS_FILE, settings, true)
+  ui_message('Endless Roads: place saved', 3, TAG)
+  sendState()
+end
+
+function M.pinBack()
+  local car, pin = levelLoaded() and be:getPlayerVehicle(0), pinHere()
+  if not car or watchingReplay() then return end
+  if not pin then
+    ui_message('Endless Roads: no place saved on this map yet', 3, TAG)
+    return
+  end
+  attempt('pin', function()
+    jump.calm() -- no slow motion and no repair goes along
+    spawn.safeTeleport(car, vec3(pin[1], pin[2], pin[3] + 0.1), quatFromDir(vec3(pin[4], pin[5], pin[6]), vec3(pin[7], pin[8], pin[9])), nil, nil, false)
+  end)
 end
 
 function M.toggle()

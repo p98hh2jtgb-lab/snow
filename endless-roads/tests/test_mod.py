@@ -194,6 +194,12 @@ function overlay(x, y, ...)
   return best
 end
 -- Faces whose corners do not run clockwise, seen from where their normal points. They would be holes.
+function broken() -- corners that are not numbers
+  local n = 0
+  for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do for _, v in ipairs(p.verts) do if v.x ~= v.x or v.y ~= v.y or v.z ~= v.z then n = n + 1 end end end end
+  return n
+end
+
 function turned()
   local n = 0
   for _, o in pairs(objects) do
@@ -681,15 +687,14 @@ class ModTest(unittest.TestCase):
         self.set('enabled', True)
         self.settle()
         self.assertEqual(g.calls.rebuild, 0)  # nothing is chosen
-        for n, (look, model, stone) in enumerate((('asphalt', 'ASPHALT', 'stone'), ('gravel', 'GRAVEL', 'stone'), ('soil', None, 'stone'),
-                                                  ('black', 'ASPHALT', 'stone'), ('worn', 'ASPHALT_OLD', 'crack'), ('red', 'ASPHALT', 'stone')), 1):
+        for n, (look, model) in enumerate((('asphalt', 'ASPHALT'), ('gravel', 'GRAVEL'), ('soil', None), ('mountain', 'ASPHALT_OLD'), ('concrete', 'ASPHALT'), ('cobbles', 'COBBLESTONE')), 1):
             self.set('roads', n)
             self.settle()
             self.assertEqual((g.lastState.counts.roads, g.lastState.counts.decals, set(g.lastState.grounds.split(', '))), (2, 3, {'dirt_road', 'dirt_loose'}))
             self.assertEqual(g.calls.rebuild, n)  # one for every change
             for name in ('dirt_road', 'dirt_loose'):
                 self.assertIn(f'es_{look}_b_1024', g.shown[name])
-                self.assertIn(f'es_{stone}_nm_1024', g.terrainField(name, 'normalDetailTex'))
+                self.assertIn(f'es_{look}_nm_1024', g.terrainField(name, 'normalDetailTex'))
                 self.assertEqual(g.grip[name], model or grip[name])
             self.assertEqual(len({g.terrainField(n, 'normalBaseTex') for n in ('dirt_road', 'dirt_loose')}), 1)  # one set of textures
             flat = look not in ('gravel', 'soil')
@@ -1960,93 +1965,136 @@ class ModTest(unittest.TestCase):
             g.M.record()
         return g
 
-    def test_a_drive_becomes_a_city(self):
+    # is a triangle solid and near (x, y), not far above the ground? And: how high is what the land has above the ground there, or nil
+    SOLID = """function(x, y, near) for _, o in pairs(objects) do if o.parts and o.f.collisionType ~= 'None' then for _, p in ipairs(o.parts) do for i = 1, #p.faces do
+      local v = p.verts[p.faces[i].v + 1] if math.sqrt((v.x + o.at.x - x) ^ 2 + (v.y + o.at.y - y) ^ 2) < near and v.z + o.at.z < cliff(x, y) + 5 and v.z + o.at.z > cliff(v.x + o.at.x, v.y + o.at.y) - 0.4 then return true end end end end end return false end"""
+    ABOVE = """function(x, y) local best = nil for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do
+      local f = p.faces for i = 1, #f, 3 do local a, b, c = p.verts[f[i].v + 1], p.verts[f[i + 1].v + 1], p.verts[f[i + 2].v + 1]
+        local px, py = x - o.at.x, y - o.at.y local d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+        if math.abs(d) > 1e-9 then local u, v = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / d, ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / d
+          if u >= 0 and v >= 0 and u + v <= 1 then best = math.max(best or -1000, u * a.z + v * b.z + (1 - u - v) * c.z + o.at.z) end end end end end return best and best - cliff(x, y) end"""
+    LANDS = ('canyon', 'snow', 'volcano', 'dunes', 'green')
+
+    def test_a_drive_gets_another_land(self):
         g = self.drive()
         before = g.snapshot()
+        grip = None
         d = self.state().drive
-        self.assertEqual((d.recording, d.replay, d.houses, d.problem), (False, True, None, None))
+        self.assertEqual((d.recording, d.replay, d.stands, d.problem), (False, True, False, None))
         self.assertAlmostEqual(d.metres, 425, delta=15)
         self.assertEqual(len(d.jumps), 1)  # off the ramp, nowhere else
         self.assertAlmostEqual(d.jumps[1][1], 79, delta=3)
         self.assertGreater(d.jumps[1][2], 12)
-        self.lua.execute('calls.collision = 0')
-        self.set('scene', 1)
-        self.settle()
-        self.assertEqual(g.errors(), '')
-        self.assertGreater(self.state().drive.houses, 40)
-        self.assertGreater(g.calls.collision, 0)
-        self.assertEqual((g.gone(), g.byName['meadow'].f['maxElements#0']), ('x..', '0'))
-        self.assertEqual(g.turned(), 0)
-        # the wheels run on the ground of before: the street is only to be seen, and right above it
-        solid = self.lua.eval("""function(x, y) for _, o in pairs(objects) do if o.parts and o.f.collisionType ~= 'None' then for _, p in ipairs(o.parts) do for i = 1, #p.faces do
-          local v = p.verts[p.faces[i].v + 1] if math.sqrt((v.x + o.at.x - x) ^ 2 + (v.y + o.at.y - y) ^ 2) < 4.5 and v.z + o.at.z < cliff(x, y) + 5 then return true end end end end end return false end""")
-        street = self.lua.eval("""function(x, y) local best = -1000 for _, o in pairs(objects) do for _, p in ipairs(o.parts or {}) do if p.material == 'endlessRoads_city_road' or p.material == 'endlessRoads_jump_concrete' then
-          local f = p.faces for i = 1, #f, 3 do local a, b, c = p.verts[f[i].v + 1], p.verts[f[i + 1].v + 1], p.verts[f[i + 2].v + 1]
-            local px, py = x - o.at.x, y - o.at.y local d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
-            if math.abs(d) > 1e-9 then local u, v = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / d, ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / d
-              if u >= 0 and v >= 0 and u + v <= 1 then best = math.max(best, u * a.z + v * b.z + (1 - u - v) * c.z + o.at.z) end end end end end end return best end""")
-        way, cliff = self.lua.eval('way'), self.lua.eval('function(x, y) return cliff(x, y) end')
-        for x in range(4, 395, 13):
-            self.assertFalse(solid(x, way(x)), x)
-            for q in (-3, 0, 3):
-                y = way(x) + q
-                if not 178 < x < 203:
-                    self.assertAlmostEqual(street(x, y), cliff(x, y) + 0.06, delta=0.05, msg=(x, q))
-        self.assertAlmostEqual(street(199.9, way(199.9)), cliff(199.9, way(199.9)) + 0.06, delta=0.35)  # the ramp ends where it did
+        solid, above, way = self.lua.eval(self.SOLID), self.lua.eval(self.ABOVE), self.lua.eval('way')
+        shown = lambda: {k: v for k, v in g.shown.items()}
+        old = shown()
+        for kind, name in enumerate(self.LANDS, 1):
+            self.lua.execute('calls.collision = 0')
+            self.set('scene', kind)
+            self.settle()
+            self.assertEqual(g.errors(), '')
+            self.assertEqual((self.state().drive.stands, g.M.land()), (True, kind))
+            self.assertGreater(g.calls.collision, 0)
+            self.assertEqual((g.gone(), g.byName['meadow'].f['maxElements#0']), ('x..', '0'))
+            self.assertEqual((g.turned(), g.broken()), (0, 0))
+            names = {p.material for o in g.objects.values() if o['class'] == 'ProceduralMesh' for p in o.parts.values()}
+            self.assertEqual({n.split('_land_')[1].split('_')[0] for n in names if '_land_' in n}, {name})
+            # nothing solid where the wheels run and where the car flew, and the ground there is the map's own
+            for x in range(4, 395, 13):
+                self.assertFalse(solid(x, way(x), 9), (name, x))
+                self.assertIsNone(above(x, way(x) + 3))
+            # it begins below the ground, so there is no edge, and further off it is high
+            sides = [above(x, way(x) + q) for x in range(20, 380, 30) for q in (-17, 17)]
+            self.assertLess(min(v for v in sides if v is not None), 0.5)
+            far = [above(x, way(x) + q) for x in range(20, 380, 30) for q in (-90, 90)]
+            self.assertTrue(all(v is not None for v in far))
+            self.assertGreater(max(far), 9)
+            # all the ground of the map has the same picture, and the wheels feel what they felt
+            self.assertEqual({v.split('/')[-1].split('_b_')[0] for v in shown().values()}, {'es_' + name})
+            now = {k: g.grip[k] for k in ('dirt_road', 'dirt_loose', 'desert_sand')}
+            self.assertEqual(now, grip or now)
+            grip = now
+            self.assertEqual(self.state().grounds, '')
         g.M.play()
         self.assertEqual(g.played, 'replays/x.rpl')
         g.M.sceneStart()
         self.assertLess(max(abs(v) for v in list(g.teleported.values())[:2]), 1.3)  # where it began
         self.assertGreater(g.teleported[4], 0.8)  # and the same way
-        # the grass of Endless Summer that comes later goes too, and all is as before without the city
+        # the grass of Endless Summer that comes later goes too, and all is as before without the land
         self.lua.execute("createObject('GroundCover', 'later', { ['maxElements#0'] = '700' })")
         g.frames(60)
         self.assertEqual(g.byName['later'].f['maxElements#0'], '0')
         self.lua.execute("M.onEditorBeforeSaveLevel()")
-        self.assertEqual((g.gone(), g.byName['later'].f['maxElements#0'], g.ours('ProceduralMesh', 'city')), ('...', '700', 0))
+        self.assertEqual((g.gone(), g.byName['later'].f['maxElements#0'], g.ours('ProceduralMesh', 'scene')), ('...', '700', 0))
         self.lua.execute("M.onEditorAfterSaveLevel()")
         self.settle()
-        self.assertGreater(g.ours('ProceduralMesh', 'city'), 5)
+        self.assertGreater(g.ours('ProceduralMesh', 'scene'), 5)
         self.set('scene', 0)
         self.settle()
         self.lua.execute("byName.later:delete()")
-        self.assertEqual((g.ours('ProceduralMesh', 'city'), g.snapshot()), (0, before))
+        self.assertEqual((g.ours('ProceduralMesh', 'scene'), g.M.land(), g.snapshot(), shown()), (0, None, before, old))
+
+    def test_the_roads_and_a_land(self):
+        """The chosen road is there again when the land goes"""
+        g = self.drive(stop=120)
+        self.set('roads', 5)
+        self.settle()
+        self.assertIn('es_concrete_b', g.shown['dirt_road'])
+        self.set('scene', 2)
+        self.settle()
+        self.assertEqual((g.errors(), 'es_snow_b' in g.shown['dirt_road'], 'es_snow_b' in g.shown['desert_sand']), ('', True, True))
+        self.set('scene', 0)
+        self.settle()
+        self.assertEqual(('es_concrete_b' in g.shown['dirt_road'], g.shown['desert_sand'], g.grip['dirt_road']), (True, '/levels/x/desert_sand.png', 'ASPHALT'))
+
+    def test_the_volcanoes_have_lava(self):
+        g = self.drive()
+        self.set('scene', 3)
+        self.settle()
+        lava = [(v.x + o.at.x, v.y + o.at.y) for o in g.objects.values() if o['class'] == 'ProceduralMesh' for p in o.parts.values() if p.material == 'endlessRoads_jump_lava' for v in p.verts.values()]
+        self.assertGreater(len(lava), 300)
+        way = self.lua.eval('way')
+        self.assertGreater(min(abs(y - way(x)) for x, y in lava if 5 < x < 390), 12)  # none where the car drives
 
     def test_a_drive_is_kept_and_belongs_to_its_map(self):
         g = self.drive(stop=150)
         self.set('scene', 1)
         self.settle()
         self.lua.execute('M.onClientEndMission()')
-        self.assertEqual(g.ours('ProceduralMesh', 'city'), 0)
+        self.assertEqual((g.ours('ProceduralMesh', 'scene'), g.M.land()), (0, None))
         self.lua.execute("mission = '/levels/other/main.level.json' M.onClientStartMission()")
         self.settle()
-        self.assertEqual((g.ours('ProceduralMesh', 'city'), self.state().drive.metres), (0, None))
+        self.assertEqual((g.ours('ProceduralMesh', 'scene'), self.state().drive.metres), (0, None))
         self.lua.execute("M.onClientEndMission() mission = '/levels/johnson_valley/main.level.json'")
         self.load()  # the game was started again
         self.lua.execute('M.onClientStartMission()')
         self.settle()
-        self.assertGreater(g.ours('ProceduralMesh', 'city'), 5)
+        self.assertGreater(g.ours('ProceduralMesh', 'scene'), 5)
         self.lua.execute("files['replays/x.rpl'] = nil M.play()")
         self.assertIn('Record it again', self.state().drive.problem)
         # recording starts on the map as it is
         self.lua.execute("car.x, car.y = 0, 0 M.record()")
         self.assertEqual(self.state().scene, 0)
         self.settle()
-        self.assertEqual(g.ours('ProceduralMesh', 'city'), 0)
+        self.assertEqual(g.ours('ProceduralMesh', 'scene'), 0)
         g.roll(20, 0, 20, None)
         g.M.record()
         self.assertIn('too short', self.state().drive.problem)
         self.assertAlmostEqual(self.state().drive.metres, 157, delta=8)  # the old one stays
 
-    def test_what_the_car_hit_is_there_in_the_city(self):
+    def test_a_rock_stands_where_the_car_hit_something(self):
         g = self.drive(stop=170, crash=100)
-        self.assertEqual(len(self.g.files['settings/endlessRoads_scenes.json'].maps['/levels/johnson_valley/main.level.json'].hits), 5)
+        hits = self.g.files['settings/endlessRoads_scenes.json'].maps['/levels/johnson_valley/main.level.json'].hits
+        self.assertEqual(len(hits), 5)
         self.set('scene', 1)
         self.settle()
-        column = [v.x + o.at.x for o in g.objects.values() if o['class'] == 'ProceduralMesh' for p in o.parts.values() if p.material == 'endlessRoads_jump_stripe' for v in p.verts.values()]
-        self.assertAlmostEqual(sum(column) / len(column), 100 + 2.9, delta=2)  # where its nose was
+        way = self.lua.eval('way')
+        rock = [v.x + o.at.x for o in g.objects.values() if o['class'] == 'ProceduralMesh' for p in o.parts.values() if p.material == 'endlessRoads_land_canyon_rock' for v in p.verts.values()
+            if abs(v.x + o.at.x - 100) < 9 and abs(v.y + o.at.y - way(100)) < 5]
+        self.assertGreater(len(rock), 10)
+        self.assertAlmostEqual(sum(rock) / len(rock), 100 + 2.9, delta=2)  # where its nose was
 
-    def test_a_city_leaves_the_jump_alone(self):
+    def test_a_land_leaves_the_jump_alone(self):
         g = self.drive(begin=False)
         self.lua.execute('car.x, car.y, car.z, car.turn = -300, 200, cliff(-300, 200) + 0.4, -math.pi / 2 car.queueLuaCommand = function() end')
         self.set('jumpCount', 1)
@@ -2060,12 +2108,54 @@ class ModTest(unittest.TestCase):
         self.settle()
         self.assertEqual((g.errors(), g.ours('ProceduralMesh', 'jump')), ('', jump))
         covers = self.lua.eval("require('ge/extensions/endlessRoads/jump').covers")
-        inside = self.lua.eval("""function(covers) local n = 0 for _, o in pairs(objects) do if (o.name or ''):find('_city_') then for _, p in ipairs(o.parts or {}) do for _, v in ipairs(p.verts) do
-          if math.abs(v.y + o.at.y - 200) < 8 and covers(v.x + o.at.x, v.y + o.at.y) then n = n + 1 end end end end end return n end""")(covers)
-        self.assertEqual(inside, 0)  # pavement beside its walls, nothing on it
-        self.set('jumpCount', 2)  # both are built again, the city last
+        inside = self.lua.eval("""function(covers) local n = 0 for _, o in pairs(objects) do if (o.name or ''):find('_scene_') then for _, p in ipairs(o.parts or {}) do for _, v in ipairs(p.verts) do
+          if v.z + o.at.z > cliff(v.x + o.at.x, v.y + o.at.y) + 0.3 and covers(v.x + o.at.x, v.y + o.at.y) then n = n + 1 end end end end end return n end""")(covers)
+        self.assertEqual(inside, 0)
+        self.set('jumpCount', 2)  # both are built again, the land last
         self.settle()
-        self.assertEqual((g.errors(), g.ours('ProceduralMesh', 'city') > 0), ('', True))
+        self.assertEqual((g.errors(), g.ours('ProceduralMesh', 'scene') > 0), ('', True))
+
+    # the pin ------------------------------------------------------------------------------------
+
+    def test_the_pin_brings_the_car_back(self):
+        g = self.start()
+        self.lua.execute("""newCar(10, 20) car.z, car.turn = 5, -math.pi / 2 told, sent, shots = {}, {}, 0
+          quatFromDir = function(d, u) return { d = d, u = u } end
+          spawn = { safeTeleport = function(c, p, q) shots = shots + 1 sent = { p.x, p.y, p.z, q.d.x, q.d.y, q.d.z, q.u.x, q.u.y, q.u.z } end }
+          ui_message = function(t) told[#told + 1] = t end""")
+        self.set('enabled', False)  # it works all the same
+        self.assertFalse(self.state().pin)
+        g.M.pinBack()
+        self.assertEqual((g.shots, 'no place' in g.told[1]), (0, True))
+        g.M.pin()
+        self.assertTrue(self.state().pin)
+        self.assertIn('saved', g.told[2])
+        self.lua.execute('car.x, car.y, car.z, car.turn = 500, 600, 7, 0 M.pinBack()')
+        for got, want in zip(g.sent.values(), (10, 20, 5.1, 1, 0, 0, 0, 0, 1)):
+            self.assertAlmostEqual(got, want, places=5)
+        # kept after the next start of the game, and only on its map
+        self.lua.execute("mission = '/levels/other/main.level.json'")
+        self.load()
+        g.M.requestState()
+        self.assertFalse(self.state().pin)
+        self.lua.execute("mission = '/levels/johnson_valley/main.level.json' sent = {}")
+        g.M.requestState()
+        self.assertTrue(self.state().pin)
+        g.M.pinBack()
+        self.assertEqual((g.shots, g.sent[1]), (2, 10))
+        # a car on its roof comes back on its wheels, on a slope it stands as the slope does
+        self.lua.execute("""function car:getDirectionVectorUp() return vec3(0, 0, -1) end M.pin() M.pinBack()""")
+        self.assertEqual((round(g.sent[5], 5), g.sent[6], g.sent[9]), (1, 0, 1))
+        self.lua.execute("""function car:getDirectionVectorUp() return vec3(0, -0.3, 0.95) end M.pin() M.pinBack()""")
+        self.assertEqual((g.sent[8], g.sent[9], g.shots), (-0.3, 0.95, 4))
+        # while a replay runs the cars are its own; a broken file does no harm
+        self.lua.execute("core_replay = { state = { state = 'playback' } } M.pinBack() core_replay = nil")
+        self.assertEqual(g.shots, 4)
+        self.lua.execute("files['settings/endlessRoads.json'].pins = { [mission] = { 1, 2 } }")
+        self.load()
+        g.M.requestState()
+        g.M.pinBack()
+        self.assertEqual((g.shots, self.state().pin, g.errors()), (4, False, ''))
 
     # what moves behind the jump, and the car that meets it ------------------------------------
 
@@ -2258,28 +2348,40 @@ class ModTest(unittest.TestCase):
         self.rest(g)
         self.assertEqual((g.snapshot(), g.errors()), (before, ''))
 
-    def test_a_city_in_the_summer(self):
+    def test_a_land_in_the_summer(self):
+        """Endless Summer leaves the ground and the plants alone as long as a land stands"""
         g = self.drive(begin=False)
+        old = {k: v for k, v in g.shown.items()}
         self.both(g)
         g.A.set('enabled', True)
         self.rest(g)
+        self.assertNotEqual({k: v for k, v in g.shown.items()}, old)
+        summer = {k: v for k, v in g.shown.items()}
         g.M.record()
         g.roll(22, 0, 300, None)
         g.M.record()
-        self.lua.execute("function on_way() local n = 0 for _, o in pairs(objects) do if o.class == 'Forest' then for _, i in pairs(o.items) do local p = i:getPosition() if p.x > 0 and p.x < 300 and math.abs(p.y - way(p.x)) < 20 then n = n + 1 end end end end return n end")
-        plants = g.on_way()
+        self.lua.execute("function plants() local n = 0 for _, o in pairs(objects) do if o.class == 'Forest' then for _, i in pairs(o.items) do local p = i:getPosition() if p.x > 0 and p.x < 300 and math.abs(p.y - way(p.x)) < 150 then n = n + 1 end end end end return n end")
+        plants = g.plants()
         self.assertGreater(plants, 20)
-        self.set('scene', 1)
-        self.rest(g)
-        self.assertGreater(self.state().drive.houses, 30)
-        self.assertEqual((g.on_way(), g.errors()), (0, ''))
-        for o in g.objects.values():
-            if o['class'] == 'GroundCover':
-                self.assertEqual(o.f['maxElements#0'], '0')
+        for kind in (2, 5):
+            self.set('scene', kind)
+            self.rest(g)
+            self.assertTrue(self.state().drive.stands)
+            self.assertEqual((g.plants(), g.errors()), (0, ''))
+            self.assertEqual({v.split('/')[-1].split('_b_')[0] for v in g.shown.values()}, {'es_' + self.LANDS[kind - 1]})
+            for o in g.objects.values():
+                if o['class'] == 'GroundCover':
+                    self.assertEqual(o.f['maxElements#0'], '0')
         self.set('scene', 0)
         self.rest(g)
-        self.assertGreater(g.on_way(), plants * 0.5)
+        self.assertEqual((g.errors(), {k: v for k, v in g.shown.items()}), ('', summer))
+        self.assertGreater(g.plants(), plants * 0.5)
         self.assertGreater(max(float(o.f['maxElements#0']) for o in g.objects.values() if o['class'] == 'GroundCover'), 1000)
+        # and both off: the map is as it was
+        g.A.set('enabled', False)
+        self.set('enabled', False)
+        self.rest(g)
+        self.assertEqual({k: v for k, v in g.shown.items()}, old)
 
 
 if __name__ == '__main__':

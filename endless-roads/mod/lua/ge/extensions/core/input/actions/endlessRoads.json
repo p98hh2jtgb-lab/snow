@@ -1,4 +1,6 @@
 {
   "endlessRoads_toggle": {"cat": "gameplay", "order": 92, "ctx": "tlua", "onDown": "extensions.endlessRoads.toggle()", "title": "Endless Roads on/off", "desc": "Builds what is chosen, or takes all of it away"},
-  "endlessRoads_panel": {"cat": "gameplay", "order": 93, "ctx": "tlua", "actionMap": "EndlessRoads", "onDown": "extensions.endlessRoads.panel()", "title": "Endless Roads: show/hide the panel", "desc": "Takes the panel off the screen, or brings it back"}
+  "endlessRoads_panel": {"cat": "gameplay", "order": 93, "ctx": "tlua", "actionMap": "EndlessRoads", "onDown": "extensions.endlessRoads.panel()", "title": "Endless Roads: show/hide the panel", "desc": "Takes the panel off the screen, or brings it back"},
+  "endlessRoads_pin": {"cat": "gameplay", "order": 94, "ctx": "tlua", "onDown": "extensions.endlessRoads.pin()", "title": "Endless Roads: save the place of my car", "desc": "Remembers where the car stands on this map"},
+  "endlessRoads_pinBack": {"cat": "gameplay", "order": 95, "ctx": "tlua", "onDown": "extensions.endlessRoads.pinBack()", "title": "Endless Roads: car back to the saved place", "desc": "Brings the car back there, repaired"}
 }
