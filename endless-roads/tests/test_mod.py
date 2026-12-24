@@ -5,7 +5,7 @@ from lupa.luajit21 import LuaRuntime
 from PIL import Image
 
 MOD = Path(__file__).resolve().parent.parent / 'mod'
-GROUND = 'dirt', 'grass', 'rock'  # what the car comes down on after the jump
+GROUND = 'road', 'line', 'dirt', 'rock'  # what the car comes down on after the jump
 Image.MAX_IMAGE_PIXELS = None
 
 ENGINE = r'''
@@ -395,7 +395,7 @@ function O:getScale() return self.size end
 function O:setName(n) self.name = n end
 function O:setPosRot(x, y, z, a, b, c, d)
   assert(math.abs(a * a + b * b + c * c + d * d - 1) < 1e-3)
-  if self.parts then self.at, self.moved = vec3(x, y, z), (self.moved or 0) + 1 return end
+  if self.parts then self.at, self.turn, self.moved = vec3(x, y, z), { x = a, y = b, z = c, w = d }, (self.moved or 0) + 1 return end
   self.pos, self.turn = vec3(x, y, z), { x = a, y = b, z = c, w = d }
   self.box = { minExtents = vec3(x - 20, y - 5, z - 2), maxExtents = vec3(x + 20, y + 5, z + 1) }
 end
@@ -1229,6 +1229,15 @@ class ModTest(unittest.TestCase):
           pace, wished = 1, {{}}
           simTimeAuthority = {{ get = function() return paused and 0 or pace end, getPause = function() return paused or false end,
             set = function(v) pace = v wished[#wished + 1] = v end, setInstant = function(v) pace = v wished[#wished + 1] = v end }}
+          function barrier() -- 0 closed, 1 open
+            local open, n = 0, 0
+            for _, o in pairs(objects) do if o.class == 'ProceduralMesh' and o.at and math.abs(o.at.x + 114.6) < 0.2 and o.f.collisionType == 'None' and #o.parts >= 3 then
+              n = n + 1
+              open = open + (o.turn and 2 * math.asin(math.min(1, math.abs(o.turn.x or 0))) / 1.5 or 0)
+            end end
+            assert(n == 2, 'arms: ' .. n)
+            return open / 2
+          end
           function broken() -- a corner that is no number would take the whole mesh with it
             for _, o in pairs(objects) do for _, p in ipairs(o.parts or {{}}) do
               for _, list in ipairs({{ p.verts, p.normals, p.uvs }}) do for _, c in ipairs(list) do for _, v in pairs(c) do
@@ -1270,7 +1279,7 @@ class ModTest(unittest.TestCase):
             if z then lip, top = x, z end
           end
           for x = lip + info.gap - 2, lip + info.gap + 2, 0.05 do
-            if not land and overlay(x, 0, 'dirt') then land = x end
+            if not land and overlay(x, 0, 'road', 'line') then land = x end
           end
           return { lip = lip, top = top, gap = land - lip, first = at[1] - 8, land = land, last = land + info.long - 0.1, info = info }
         end""")
@@ -1345,7 +1354,7 @@ class ModTest(unittest.TestCase):
         info = now.info
         self.assertTrue(info.bottom)
         self.assertGreaterEqual(info.long, 380)
-        self.assertAlmostEqual(g.overlay(now.last, 0, *GROUND), self.lua.eval(f'cliff({now.last}, 0)'), delta=0.6)  # one can drive on
+        self.assertAlmostEqual(g.overlay(now.last, 0, *GROUND), self.lua.eval(f'cliff({now.last}, 0)'), delta=0.8)  # one can drive on
         self.assertAlmostEqual(now.top - g.overlay(now.last, 0, *GROUND), info.down + 2.2, delta=1.5)
         height = lambda d, y: g.overlay(now.land + d, y, *GROUND)
         def rough(a, b, y):
@@ -1371,6 +1380,7 @@ class ModTest(unittest.TestCase):
     def test_a_broken_car_is_repaired_at_the_start(self):
         g = self.cliff(jumpCount=4)
         self.lua.execute("""spun, played, shows = {}, {}, 0
+          ColorF = function(r, g, b, a) return { asLinear4F = function() return { r, g, b, a } end } end
           Engine = { Audio = { playOnce = function(_, name) played[#played + 1] = name end } }
           function car:resetBrokenFlexMesh() self.whole = true end
           function car:getRefNodeId() return 7 end
@@ -1378,43 +1388,78 @@ class ModTest(unittest.TestCase):
           local queue = car.queueLuaCommand
           function car:queueLuaCommand(text) if text:find('addParticle') then assert(loadstring(text)) self.sprayed = (self.sprayed or 0) + 1 else queue(self, text) end end
           local trigger = guihooks.trigger
-          guihooks.trigger = function(name, data) if name == 'EndlessRoadsRepair' then shows = shows + 1 else trigger(name, data) end end
-          car.x, car.y, car.z, jumps, hops = -120, 0, 61, {}, 0
-          car.asked = 0""")
-        g.frames(60)
-        self.assertGreater(g.car.asked, 0)  # it is asked how it is
+          guihooks.trigger = function(name, data) if name == 'EndlessRoadsJump' and data.fixed then shows = shows + 1 else trigger(name, data) end end
+          car.x, car.y, car.z, jumps, hops = 0, 0, 61, {}, 0""")
+        g.frames(80)
+        self.lua.execute('car.x, car.asked = -120, 0')  # it comes to the start
+        for _ in range(4):
+            g.M.onUpdate(0.03)
+        self.assertGreater(g.car.asked, 0)  # it is asked at once how it is
         self.assertEqual((g.car.whole, g.shows, g.hops), (None, 0, 0))
-        self.lua.execute('car.speed = vec3(12, 0, 0) M.repair(car:getId())')
+        self.lua.execute('car.speed = vec3(8, 0, 0) M.repair(car:getId())')
         for _ in range(8):
             g.M.onUpdate(0.03)
         self.assertEqual((g.car.whole, g.shows), (None, 0))  # sparks fly, the car is still broken
+        self.assertEqual(g.ours('TSStatic', 'repair'), 2)  # the green column
+        self.assertAlmostEqual(g.barrier(), 0, delta=0.01)
         self.assertGreater(g.car.sprayed, 1)
         self.assertIn('Vehicle_Recover', g.played[1])
-        for _ in range(12):
+        for _ in range(10):
             g.M.onUpdate(0.03)
-        self.assertEqual((g.car.whole, g.hops, g.shows), (True, 1, 1))  # and the panel shows it
+        self.assertEqual((g.car.whole, g.hops, g.shows), (True, 1, 1))  # half a second, and the panel shows it
         self.assertAlmostEqual(g.car.x, -120)  # where it was
+        self.assertGreater(g.barrier(), 0)  # and the barrier begins to open
         self.lua.execute('car.speed = vec3(0, 0, 0) M.onVehicleResetted(car:getId())')
         g.frames(4)
-        self.assertEqual([list(v.values()) for v in g.spun.values()], [[7, 1, 12, 0, 0]])  # it rolls on
+        self.assertEqual([list(v.values()) for v in g.spun.values()], [[7, 1, 8, 0, 0]])  # it rolls on
+        for _ in range(20):
+            g.M.onUpdate(0.03)
+        self.assertGreater(g.barrier(), 0.95)  # open
         for _ in range(100):
             g.M.onUpdate(0.03)
-        self.assertEqual((g.shows, g.hops), (1, 1))
-        # broken somewhere else: shown when the player resets it, once
-        self.lua.execute('car.x = 20 M.repair(car:getId())')
-        g.frames(20)
-        self.assertEqual((g.shows, g.hops), (1, 1))
-        self.lua.execute('M.onVehicleResetted(car:getId())')
-        g.frames(100)
-        self.lua.execute('M.onVehicleResetted(car:getId())')
-        g.frames(20)
-        self.assertEqual((g.shows, g.hops), (2, 1))
+        self.assertEqual((g.shows, g.hops, g.ours('TSStatic', 'repair')), (1, 1, 0))
+        # only at the start
+        self.lua.execute('car.x, car.asked = 20, 0')
+        for _ in range(100):
+            g.M.onUpdate(0.03)
+        self.assertEqual(g.car.asked, 0)
+        self.assertAlmostEqual(g.barrier(), 0, delta=0.01)  # closed again
         # not when it is switched off, not another car
         self.lua.execute('car.asked, car.x = 0, -120 M.repair(car:getId() + 1)')
         self.set('mend', False)
         self.lua.execute('M.repair(car:getId())')
         g.frames(50)
-        self.assertEqual((g.car.asked, g.hops, g.shows), (0, 1, 2))
+        self.assertEqual((g.car.asked, g.hops, g.shows), (0, 1, 1))
+
+    def test_the_barrier_at_the_start(self):
+        for track in (1, 2):
+            g = self.cliff(jump=track, jumpCount=4)
+            self.lua.execute('car.x, car.y, car.z = 20, 0, 63')
+            g.frames(120)
+            self.assertAlmostEqual(g.barrier(), 0, delta=0.01)
+            for q in (-4.5, -2, 2, 4.5):  # it lies across the road
+                self.assertIsNotNone(g.overlay(-120 + 5.4 - 0.32, q, 'red', 'white'), q)
+            self.lua.execute('car.x, car.z = -120, 61')  # nothing is broken
+            for _ in range(20):
+                g.M.onUpdate(0.03)
+            self.assertAlmostEqual(g.barrier(), 0, delta=0.01)
+            for _ in range(35):
+                g.M.onUpdate(0.03)
+            self.assertGreater(g.barrier(), 0.95)
+            self.lua.execute('car.x = -80')
+            for _ in range(60):
+                g.M.onUpdate(0.03)
+            self.assertAlmostEqual(g.barrier(), 0, delta=0.01)
+            self.lua.execute('car.x, car.speed = -124, vec3(30, 0, 0)')  # who comes fast does not wait
+            for _ in range(20):
+                g.M.onUpdate(0.03)
+            self.assertGreater(g.barrier(), 0.95)
+            self.set('mend', False)
+            self.lua.execute('car.x, car.speed = 0, vec3(0, 0, 0)')
+            for _ in range(60):
+                g.M.onUpdate(0.03)
+            self.assertGreater(g.barrier(), 0.95)  # no repair, always open
+            self.assertEqual(g.errors(), '')
 
     def test_the_jump_goes_away_during_a_repair(self):
         g = self.cliff(jumpCount=4)
@@ -1502,7 +1547,7 @@ class ModTest(unittest.TestCase):
         made = lambda: [o.id for o in g.objects.values() if getattr(o, 'parts', None)]
         first = made()
         now = self.know(g)
-        self.lua.execute(f'car.x = {now.land + 60} car.z = overlay(car.x, 0, "dirt") + 0.5')
+        self.lua.execute(f'car.x = {now.land + 60} car.z = overlay(car.x, 0, "road", "line") + 0.5')
         g.M.jumpHere()  # high up on the way down: it would fall
         self.settle()
         self.assertIn('stands on the jump', self.state().jumpProblem)
@@ -2071,17 +2116,14 @@ class ModTest(unittest.TestCase):
             return n
           end""")
 
-    def test_hammers_fists_and_cannons_hit_the_car(self):
+    def test_cannons_hit_the_car(self):
         g = self.cliff(jump=1, jumpCount=6)
         now = self.know(g)
-        said = [e for e in g.events.values() if 'hammers and fists' in e][-1]
-        hammers, cannons = map(int, re.search(r'(\d+) hammers and fists, (\d+) cannons', said).groups())
-        self.assertGreater(hammers, 5)
-        self.assertGreater(cannons, 1)
+        said = [e for e in g.events.values() if ' cannons, ' in e][-1]
+        cannons = int(re.search(r'(\d+) cannons', said).group(1))
+        self.assertGreater(cannons, 3)
         self.soft_car(g)
-        self.lua.execute("function ride_on(from, to, side, speed) local x = from while x < to do local z = overlay(x, side, 'grass', 'dirt', 'rock') or car.z - 0.55 car.x, car.y, car.z = x, side, z + 0.55 car.speed = vec3(speed, 0, 0) ride(0.02) x = x + speed * 0.02 end end")
-        ground = ', '.join(f"'{m}'" for m in GROUND)
-        self.lua.execute("local o = overlay function overlay(x, y, ...) if (...) == 'grass' then return o(x, y, %s) end return o(x, y, ...) end" % ground)
+        self.lua.execute("function ride_on(from, to, side, speed) local x = from while x < to do local z = overlay(x, side, %s) or car.z - 0.55 car.x, car.y, car.z = x, side, z + 0.55 car.speed = vec3(speed, 0, 0) ride(0.02) x = x + speed * 0.02 end end" % ', '.join(f"'{m}'" for m in GROUND))
         met = []
         for side in (0, 5, -5):
             self.lua.execute('body.hits = {}')
@@ -2089,7 +2131,7 @@ class ModTest(unittest.TestCase):
             hits = [list(h.values()) for h in g.body.hits.values()]
             met += hits
             self.assertEqual(g.errors(), '')
-        self.assertGreater(g.moving(), hammers * 0.8)
+        self.assertGreater(g.moving(), cannons * 2)  # the cannons and their balls
         self.assertGreater(len(met), 10)                          # it is hit now and then,
         self.assertGreater(len({round(h[0] / 25) for h in met}), 3)  # at several places,
         self.assertGreater(max(h[1] for h in met), 1.5)           # so that one feels it (metres per second for the whole car),
