@@ -52,7 +52,7 @@ end
 
 -- the lands -----------------------------------------------------------------------------------
 
--- ground, rock: metres of their pictures. steep: from which slope on it is rock.
+-- ground, rock: metres of their pictures. wild: how far the picture of the rock is pushed about, so it is not seen to repeat. steep: from which slope on it is rock.
 -- rise(x, y, e): metres above the ground of the map, `e` metres beyond the edge
 local KINDS = {
   { name = 'canyon', ground = 7, rock = 14, steep = 0.95, stones = 0.03, rise = function(x, y, e) -- red walls in steps, flat above
@@ -61,11 +61,11 @@ local KINDS = {
     z = z + 14 * smooth((v - 28 - 12 * noise(x / 57 + 9, y / 57)) / 5.5) + 19 * smooth((v - 60 - 16 * noise(x / 71, y / 71 + 5)) / 7) + 15 * smooth((v - 108 - 18 * noise(x / 83 + 3, y / 83)) / 8)
     return z + 0.45 * noise(x / 6, y / 6) + 0.9 * noise(x / 17, y / 17)
   end },
-  { name = 'snow', ground = 9, rock = 12, steep = 0.95, stones = 0.012, rise = function(x, y, e) -- ridges and peaks
+  { name = 'snow', ground = 9, rock = 21, wild = 0.32, steep = 0.95, stones = 0.012, rise = function(x, y, e) -- ridges and peaks
     local a, b, c = 1 - abs(noise(x / 88, y / 88)), 1 - abs(noise(x / 37 + 3, y / 37)), 1 - abs(noise(x / 14, y / 14 + 8))
     return smooth(e / 18) * (2.4 + 1.8 * noise(x / 19, y / 19)) + smooth(e / 100) * (10 + 74 * a * a * a + 27 * a * b * b) + smooth(e / 46) * (6 * c * c + 1.4 * noise(x / 6, y / 6))
   end },
-  { name = 'volcano', ground = 7, rock = 10, steep = 0.52, stones = 0.05, rise = function(x, y, e) -- black sand and broken lava, the volcanoes come on top of it
+  { name = 'volcano', ground = 7, rock = 13, wild = 0.3, steep = 0.52, stones = 0.05, rise = function(x, y, e) -- black sand and broken lava, the volcanoes come on top of it
     local r = 1 - abs(noise(x / 24, y / 24))
     return smooth(e / 16) * (1.2 + 1.3 * noise(x / 15, y / 15)) + smooth(e / 34) * (6.5 * r * r * r + 2.6 * max(0, noise(x / 7.5, y / 7.5))) + smooth(e / 110) * (15 + 15 * noise(x / 63, y / 63))
   end },
@@ -77,7 +77,7 @@ local KINDS = {
     end
     return smooth(e / 30) * dune(47, 8.5, 0.7, 0.9) + smooth(e / 80) * dune(118, 25, 0.35, 0.8) + smooth(e / 12) * 1
   end },
-  { name = 'green', ground = 6, rock = 12, steep = 0.86, stones = 0.014, rise = function(x, y, e) -- meadows, crags and mountains
+  { name = 'green', ground = 6, rock = 19, wild = 0.32, steep = 0.86, stones = 0.014, rise = function(x, y, e) -- meadows, crags and mountains
     local a = 0.5 + 0.5 * (0.72 * noise(x / 92, y / 92) + 0.28 * noise(x / 39, y / 39))
     local r = 1 - abs(noise(x / 71 + 4, y / 71))
     local crag = smooth((noise(x / 33 + 6, y / 33) + 0.25 * noise(x / 9, y / 9) - 0.2) / 0.13)
@@ -93,21 +93,21 @@ end
 
 -- volcanoes -----------------------------------------------------------------------------------
 
-local CONE, TALL, CRATER, DEEP = 84, 62, 15, 11 -- metres: radius, height, radius and depth of the crater
+local CONE, TALL, CRATER, DEEP = 88, 84, 15, 11 -- metres: radius, height, radius and depth of the crater
 
--- One every 230 m, now on one side, now on the other, never near the way. Its lava runs down to the way
+-- One every 180 m, now on one side, now on the other, never near the way. Its lava runs down to the way
 local function conesOf(way, distance)
   local list, next_, side = {}, 70, 1
   for _, w in ipairs(way) do
     if w.s >= next_ then
       next_ = w.s + 20
       for try = 1, 2 do
-        local x, y = w.x + w.nx * 122 * side, w.y + w.ny * 122 * side
-        local free = distance(x, y) > 104
+        local x, y = w.x + w.nx * 116 * side, w.y + w.ny * 116 * side
+        local free = distance(x, y) > 101
         for _, o in ipairs(list) do if (o.x - x) ^ 2 + (o.y - y) ^ 2 < 150 ^ 2 then free = false end end
         if free then
           list[#list + 1] = { x = x, y = y, way = atan2(w.y - y, w.x - x) }
-          next_, side = w.s + 230, -side
+          next_, side = w.s + 180, -side
           break
         end
         side = -side
@@ -119,7 +119,9 @@ end
 
 -- What the volcanoes make of a height, and how much there is of lava: above 0 there is some
 local function erupt(cones, x, y, z, e)
-  local lava = -1
+  -- the ground is torn open beside the way: narrow, winding and only here and there
+  local lava = 1 - abs(noise(x / 34 + 11, y / 34)) / 0.1 - 2.2 * smooth((0.12 - noise(x / 77, y / 77 + 21)) / 0.3) - 2 * smooth((7 - e) / 5) - 2 * smooth((e - 52) / 14)
+  z = z * (1 - 0.8 * smooth((lava + 1.6) / 1.6)) - 0.7 * smooth(lava + 0.8)
   for _, o in ipairs(cones) do
     local dx, dy = x - o.x, y - o.y
     local r = sqrt(dx * dx + dy * dy)
@@ -130,7 +132,7 @@ local function erupt(cones, x, y, z, e)
       -- the lava leaves the crater where its rim is low, and goes down winding
       local ahead, beside = dx * cos(o.way) + dy * sin(o.way), dy * cos(o.way) - dx * sin(o.way)
       beside = abs(beside + smooth((ahead - 16) / 30) * 9 * noise(ahead / 26 + o.x, 0.5))
-      local stream = ahead > 0 and 1 - beside / (2.4 + 0.022 * ahead + 0.7 * noise(x / 5, y / 5)) or -1
+      local stream = ahead > 0 and 1 - beside / (3.4 + 0.03 * ahead + 0.7 * noise(x / 5, y / 5)) or -1
       if r > 60 then stream = min(stream, (e - 3) / 6) end -- not up to the way
       local gorge = ahead > 0 and smooth(1 - beside / 8) * smooth((ahead - 4) / 8) * smooth((60 - ahead) / 30) or 0
       if wild < CRATER then
@@ -253,7 +255,10 @@ function M.build(shapes, kind, way, hits, ground, taken, smoke)
 
   local function draw(material, a, b, c, how)
     local function uv(q)
-      if how == 1 then return { q.y / look.rock, -q.z / look.rock } elseif how == 2 then return { q.x / look.rock, -q.z / look.rock }
+      if how and how ~= 3 then
+        local u, v = (how == 1 and q.y or q.x) / look.rock, (how == 4 and q.y or -q.z) / look.rock
+        if look.wild then u, v = u + look.wild * noise(q.x / 61 + q.z / 57, q.y / 61), v + look.wild * noise(q.y / 67 + 7, q.x / 67 - q.z / 59) end
+        return { u, v }
       elseif how == 3 then return { q.x / 16, q.y / 16 } end
       return { q.x / look.ground, q.y / look.ground }
     end
@@ -278,7 +283,10 @@ function M.build(shapes, kind, way, hits, ground, taken, smoke)
     two(ab, c, ac)
   end
   local function plain(a, b, c) draw(GROUND, a, b, c) end
-  local function rock(a, b, c) draw(ROCK, a, b, c, abs(a.nx + b.nx + c.nx) > abs(a.ny + b.ny + c.ny) and 1 or 2) end
+  local function rock(a, b, c) -- its picture comes from the side it looks to
+    local x, y, z = abs(a.nx + b.nx + c.nx), abs(a.ny + b.ny + c.ny), a.nz + b.nz + c.nz
+    draw(ROCK, a, b, c, look.wild and z > max(x, y) and 4 or x > y and 1 or 2)
+  end
   local function hot(a, b, c) draw(LAVA, a, b, c, 3) end
   local function cold(a, b, c) cut(a, b, c, 'steep', rock, plain) end
   local function triangle(a, b, c) cut(a, b, c, 'lava', hot, cold) end
