@@ -28,7 +28,7 @@ local TAG = 'endlessRoads'
 local SETTINGS_FILE = 'settings/endlessRoads.json'
 local BEFORE = 'settings/endlessSummer.json' -- from the time when both were one mod, for the places the player chose then
 local ART = '/art/endlessRoads/'
-local VERSION = '2.1'         -- same as in ui/modules/apps/EndlessRoads/app.json
+local VERSION = '2.1.1'         -- same as in ui/modules/apps/EndlessRoads/app.json
 local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the frame rate is measured
 local MEASURE_TIME = 1        -- seconds of measuring
 local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
@@ -311,7 +311,7 @@ local function updateTerrain()
     local block = scenetree.findObjectById(job[1])
     if block then block:updateMaterial(job[2], job[3]) end
   end
-  if newGrip then be:reloadCollision() end
+  if newGrip then util.reload() end
   newGrip = false
 end
 

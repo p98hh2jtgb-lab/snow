@@ -25,7 +25,7 @@ local AGAIN = 1.3       -- seconds between two shots
 local LIFE = 9          -- seconds until a ball is back in its cannon
 local KICK, KICKED = 0.75, 0.9 -- metres a cannon jumps back when it shoots, and seconds until it stands where it was
 local FIRE = 0.09       -- seconds one sees the fire
-local AWAY = 500        -- metres below everything: there the fire waits
+local AWAY = 500        -- metres below everything: there the fire waits, and the barrier while the physics are read anew
 
 local function moveTo(obj, x, y, z, n, a)
   local s = -sin(a / 2)
@@ -79,10 +79,11 @@ function M.new(shapes, prefix)
     end
   end
 
-  function self.raise(angle)
+  -- away: out of sight and out of the way, far below
+  function self.raise(angle, away)
     for _, o in ipairs(arms) do
       local obj = scenetree.findObjectById(o.id)
-      if obj then moveTo(obj, o.c[1], o.c[2], o.c[3], o.axis, angle * o.way) end
+      if obj then moveTo(obj, o.c[1], o.c[2], o.c[3] - (away and AWAY or 0), o.axis, angle * o.way) end
     end
   end
 

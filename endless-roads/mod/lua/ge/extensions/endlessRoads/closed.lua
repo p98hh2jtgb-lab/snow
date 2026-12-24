@@ -7,6 +7,7 @@
 -- The road is measured with rays, so the scene follows a bend and is as wide as the road. What has no room is left out.
 
 local mesh = require('ge/extensions/endlessRoads/mesh')
+local util = require('ge/extensions/endlessRoads/util')
 local lively = require('ge/extensions/endlessRoads/alive')
 local abs, ceil, cos, floor, max, min, pi, sin, sqrt = math.abs, math.ceil, math.cos, math.floor, math.max, math.min, math.pi, math.sin, math.sqrt
 
@@ -383,7 +384,7 @@ function M.start(at)
       M.problem = M.NONE
       return
     end
-    be:reloadCollision()
+    util.reload()
     M.info, stands = info, true
     log('I', 'endlessRoads', string.format('closed road: %d m of road behind the car%s, %d meshes', info.long, info.meteor and ', meteor' or '', shapes.count()))
   end)
@@ -403,7 +404,7 @@ end
 
 function M.stop(leaving)
   job, M.busy, M.info, M.problem = nil, false, nil, nil
-  if clear() and not leaving then be:reloadCollision() end
+  if clear() and not leaving then util.reload() end
 end
 
 -- Is this point on the scene that stands, with some room around it?

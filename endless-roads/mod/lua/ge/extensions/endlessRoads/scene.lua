@@ -376,7 +376,7 @@ function M.start(kind, taken)
       end
     end
     pace()
-    if clearing.take('scene', function(x, y, corner) return corner or open.get(x, y) and not taken(x, y) or false end, terrain, kept, pace) > 0 then be:reloadCollision() end
+    if clearing.take('scene', function(x, y, corner) return corner or open.get(x, y) and not taken(x, y) or false end, terrain, kept, pace) > 0 then util.reload() end
     for _ = 1, 10 do coroutine.yield() end
     hideRoads(open.get)
     local way = wayOf(d)
@@ -386,7 +386,7 @@ function M.start(kind, taken)
       from:set(x, y, 0)
       return terrain:getHeight(from) or -1000
     end, taken, alive.smoke)
-    be:reloadCollision()
+    util.reload()
     M.info, stands, look = info, true, 0
     log('I', 'endlessRoads', string.format('scene: land %d along %d m, %d squares, %d volcanoes, %d meshes, %d roads and %d things of the map out of sight', kind, d.metres or 0, info.squares, info.tops, shapes.count(), #unseen, clearing.count))
   end)
@@ -401,7 +401,7 @@ function M.update()
   job, M.busy, M.waiting, M.changed = nil, false, false, true
   if not ok then M.problem = 'The land could not be built, see the error above.' end
   if not stands then
-    if clear() then be:reloadCollision() end
+    if clear() then util.reload() end
     forest.release('scene')
   end
   return not ok and tostring(err) or nil
@@ -409,7 +409,7 @@ end
 
 function M.stop(leaving)
   job, M.busy, M.waiting, M.info, M.problem = nil, false, false, nil, nil
-  if clear() and not leaving then be:reloadCollision() end
+  if clear() and not leaving then util.reload() end
   if not leaving then forest.release('scene') end
 end
 

@@ -269,7 +269,7 @@ function M.restore()
       if live[e] then M.restored = M.restored + 1 else lost = lost or e.file end
     end
   end
-  if M.restored > 0 then be:reloadCollision() end
+  if M.restored > 0 then util.reload() end
   if lost then M.problem = 'A bridge you placed could not be put back, its model is not there: ' .. lost end
   log(lost and 'W' or 'I', 'endlessRoads', string.format('placed bridges: %d remembered, %d put back%s', #list, M.restored, lost and ', no model ' .. lost or ''))
   M.changed = true

@@ -67,7 +67,7 @@ local function work()
   end
   if any then
     redraw()
-    be:reloadCollision()
+    util.reload()
   end
 end
 
@@ -89,6 +89,12 @@ function M.release(name)
   if not tests[name] then return end
   tests[name] = nil
   begin()
+end
+
+-- Is Endless Summer at work? Then it can have the physics read anew at any time
+function M.othersWork()
+  local other = summer()
+  return other and other.working and other.working() or false
 end
 
 -- Is something still to go?

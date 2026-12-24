@@ -1329,7 +1329,7 @@ local function build(b, look)
   end
   emit(true)
   local arches = (look.under or arcade)(b, look.arch)
-  be:reloadCollision() -- the wheels run on the new road, and a pier is solid
+  util.reload() -- the wheels run on the new road, and a pier is solid
   M.info = { length = floor(b.length + 0.5), height = floor(b.height + 0.5), arches = arches, lamps = count }
   log('I', 'endlessRoads', string.format('bridge: %d m long, up to %d m high, %d sections, %d meshes, %d arches, %d lamps, lift %.3f',
     M.info.length, M.info.height, #list, shapes.count(), arches, count, b.lift))
@@ -1488,7 +1488,7 @@ end
 
 function M.stop(leaving)
   job, M.busy, M.info, M.problem = nil, false, nil, nil
-  if clear() and not leaving then be:reloadCollision() end -- what was solid stays solid until then
+  if clear() and not leaving then util.reload() end -- what was solid stays solid until then
 end
 
 function M.onLevelEnd()

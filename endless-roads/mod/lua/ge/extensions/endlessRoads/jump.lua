@@ -573,7 +573,7 @@ local function furnish(p)
     end
   end
   shapes.soft(false)
-  -- the barrier in front of it: two arms that lie across the road until the car is whole. They are only to be seen, what moves is never solid
+  -- the barrier in front of it: two arms that lie across the road until the car is whole. They are only to be seen, see settle()
   for _, way in ipairs({ -1, 1 }) do
     local g, q = frame(p, 5.4), (HALF + 0.75) * way
     local h = roadAt(p.run, 5.4)
@@ -781,6 +781,8 @@ local SLOW = { 0.5, 0.25, 0.125 }
 local state, rest, slowed, over_ = 'idle', 0.6, nil, 0 -- rest: height of the car above the road while it rolls. slowed: { before, now, left }, left in seconds
 local asked = 0 -- seconds until the car is asked again how it is
 local arms, stood = 0, 0 -- the barrier at the start: 0 closed, 1 open. How long the car is there
+local HOLD, HEALS = 1.2, 3 -- seconds the arms stay away after the physics were read, and how often they are read anew for them
+local hold, heals, looked = 0, 0, false -- looked: since it is open, whether the way is really free
 local best = 0
 
 local function slow(factor, seconds)
@@ -805,6 +807,50 @@ local function finish(p, s, landed)
   guihooks.trigger('EndlessRoadsJump', { metres = metres, landed = landed, record = record, speed = p.took })
 end
 
+-- The physics take the arms of the barrier too, where they are when they are read, and a car would run into them there although the
+-- barrier is open. So they are far away in that moment, and come back a little later
+local function swing() alive.raise(1.5 * arms * arms * (3 - 2 * arms), hold > 0) end
+util.before = function()
+  hold = HOLD
+  swing()
+end
+
+-- Is there something solid where the arms lie when it is closed?
+local function walled(p)
+  local g = frame(p, 5.4 - 0.32)
+  local h = roadAt(p.run, 5.4 - 0.32)
+  for _, q in ipairs({ -0.75, -0.3, 0.3, 0.75 }) do
+    if castRayStatic(vec3(g.x + g.nx * q * HALF, g.y + g.ny * q * HALF, h + 2.2), vec3(0, 0, -1), 5) < 1.5 then return true end
+  end
+  return false
+end
+
+-- Every frame, also while the game is paused: brings them back, and looks whether the way is free. Another mod can have had the physics
+-- read while it was closed
+local function settle(p, dt)
+  if forest.othersWork() then
+    if hold <= 0 then util.before() end
+    hold = HOLD
+    return
+  end
+  if hold > 0 then
+    hold = hold - min(dt, 0.1) -- the reading takes one long frame
+    if hold > 0 then return end
+    looked = false
+  elseif arms < 1 then
+    looked = false
+    return
+  end
+  if not looked then
+    looked = true
+    if heals < HEALS and walled(p) then
+      heals = heals + 1
+      return util.reload()
+    end
+    swing()
+  end
+end
+
 -- The barrier in front of the start. It opens when the car is repaired, or when it has stood there for a moment and nothing is broken, and closes behind it
 local function gateway(dt, car, here, s, mends)
   if here and s < 4 then
@@ -816,7 +862,7 @@ local function gateway(dt, car, here, s, mends)
   local to = max(0, min(1, arms + (free and dt / 0.55 or -dt / 1.1)))
   if to == arms then return end
   arms = to
-  alive.raise(1.5 * arms * arms * (3 - 2 * arms))
+  swing()
 end
 
 -- Every frame: follows the car over the jump. dt: seconds of the game, for what moves. level: the slow motion, 0 none, else a number in SLOW. seconds: how long it lasts,
@@ -824,6 +870,7 @@ end
 function M.watch(dtReal, dt, level, seconds, mends)
   local p = site
   if not p or M.busy then return end
+  settle(p, dtReal)
   if simTimeAuthority and simTimeAuthority.getPause() or core_replay and core_replay.state.state == 'playback' then return end
   if slowed then
     slowed.left = slowed.left - dtReal
@@ -932,7 +979,7 @@ end
 -- from outside --------------------------------------------------------------------------------
 
 local function clear()
-  site, state, over_, arms, stood = nil, 'idle', 0, 0, 0
+  site, state, over_, arms, stood, hold, heals, looked = nil, 'idle', 0, 0, 0, 0, 0, false
   slow(nil)
   repair.stop()
   alive.clear()
@@ -988,7 +1035,7 @@ function M.start(at, what, count, fire, track)
         return s > from and (corner or s < to and abs(q) < burnt.SIDE + 4)
       end, terrain, kept, pace)
       if n == 0 then return false end
-      be:reloadCollision()
+      util.reload()
       for _ = 1, 3 do coroutine.yield() end
       return true
     end
@@ -1003,7 +1050,7 @@ function M.start(at, what, count, fire, track)
     end
     free(function(s, q) return s > p.start - 8 and s < p.stop + 8 and abs(q) < HALF + 4 or s > p.lip and s < p.stop + 20 and abs(q) < burnt.SIDE + 2 end)
     build(p, fire)
-    be:reloadCollision() -- the wheels run on the new road
+    util.reload() -- the wheels run on the new road
     p.info = { gap = floor(p.gap + 0.5), speed = p.speed, high = floor(p.deep + 0.5), run = floor(p.lip + 0.5), long = floor(p.long + 0.5), down = floor(p.down + 0.5), cliff = p.edge ~= nil, bottom = p.ends }
     site, M.info, best = p, p.info, 0
     log('I', 'endlessRoads', string.format('jump: %d x %s, gap %.1f m, %d km/h, run-up %.0f m, ramp %.1f m high, %.0f m above the ground, then %.0f m of hard ground, %.0f m down%s, %d things of the map out of the way, %d meshes, %d cannons, %d smokes', count,
@@ -1025,7 +1072,7 @@ function M.update()
   job, M.busy, M.waiting, M.changed = nil, false, false, true
   if not ok then M.problem = 'The jump could not be built, see the error above.' end
   if not site then
-    if clear() then be:reloadCollision() end
+    if clear() then util.reload() end
     forest.release('jump')
   end
   return not ok and tostring(err) or nil
@@ -1033,7 +1080,7 @@ end
 
 function M.stop(leaving)
   job, M.busy, M.waiting, M.info, M.problem = nil, false, false, nil, nil
-  if clear() and not leaving then be:reloadCollision() end -- what was solid stays solid until then
+  if clear() and not leaving then util.reload() end -- what was solid stays solid until then
   if not leaving then forest.release('jump') end -- when the level goes, forest.leave() does it
 end
 

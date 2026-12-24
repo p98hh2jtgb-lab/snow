@@ -2,6 +2,14 @@
 
 local M = {}
 
+-- The physics of the game read all that is solid anew. They also take what only moves and should not be in the way, where it is right
+-- then, and keep it there. So what moves gets out of the way first: before() is set by jump.lua
+M.before = nil
+function M.reload()
+  if M.before then M.before() end
+  be:reloadCollision()
+end
+
 function M.field(obj, name, index)
   local ok, value = pcall(function() return obj:getField(name, index or 0) end)
   return ok and value ~= nil and tostring(value) or ''

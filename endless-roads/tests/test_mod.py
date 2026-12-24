@@ -219,7 +219,8 @@ end
 -- The tyres feel the ground of the last reload, and the player's car has four wheels of 0.35 m radius
 be = { reloadCollision = function()
   calls.collision = calls.collision + 1
-  grip = {}
+  grip, baked = {}, {} -- the physics keep every mesh where it is now, also one that is only to be seen
+  for _, o in pairs(objects) do if o.class == 'ProceduralMesh' and o.at then baked[#baked + 1] = { x = o.at.x, z = o.at.z, turn = o.turn, soft = o.f.collisionType == 'None', parts = #(o.parts or {}) } end end
   for i, m in ipairs(byName.theTerrain.mats) do grip[m.f.internalName] = m.f.groundmodelName end
 end, getPlayerVehicle = function() return car end,
 queueAllObjectLua = function(_, text) toCars[#toCars + 1] = text end }
@@ -1245,6 +1246,18 @@ class ModTest(unittest.TestCase):
             assert(n == 2, 'arms: ' .. n)
             return open / 2
           end
+          function solidBarrier() -- arms the physics have kept across the road
+            local n = 0
+            for _, o in ipairs(baked or {{}}) do if o.soft and o.parts >= 3 and math.abs(o.x + 114.6) < 0.2 and o.z > -100 and math.abs(o.turn and o.turn.x or 0) < 0.6 then n = n + 1 end end
+            return n
+          end
+          local ray = castRayStatic
+          castRayStatic = function(from, dir, dist)
+            local d = ray(from, dir, dist)
+            if solidBarrier() > 0 and math.abs(from.x + 114.92) < 0.15 and math.abs(from.y) < 6 and from.z < cliff(from.x, from.y) + 4 then return math.min(d, 1.1) end
+            return d
+          end
+          function hiddenArms() local n = 0 for _, o in pairs(objects) do if o.class == 'ProceduralMesh' and o.at and math.abs(o.at.x + 114.6) < 0.2 and o.at.z < -100 then n = n + 1 end end return n end
           function broken() -- a corner that is no number would take the whole mesh with it
             for _, o in pairs(objects) do for _, p in ipairs(o.parts or {{}}) do
               for _, list in ipairs({{ p.verts, p.normals, p.uvs }}) do for _, c in ipairs(list) do for _, v in pairs(c) do
@@ -1467,6 +1480,41 @@ class ModTest(unittest.TestCase):
                 g.M.onUpdate(0.03)
             self.assertGreater(g.barrier(), 0.95)  # no repair, always open
             self.assertEqual(g.errors(), '')
+
+    def test_nothing_solid_stays_under_the_open_barrier(self):
+        for track in (1, 2):
+            g = self.cliff(jump=track, jumpCount=4)
+            self.assertGreater(len(list(g.baked.values())), 5)  # the road itself is solid
+            self.assertEqual(g.solidBarrier(), 0)
+            self.lua.execute('car.x, car.y, car.z = 20, 0, 63')
+            g.frames(120)
+            self.assertEqual((g.hiddenArms(), round(g.barrier(), 2)), (0, 0))  # it is there again, closed
+            # another part of the mod has the physics read while it is closed
+            self.set('roads', 1)
+            self.settle()
+            self.set('roads', 0)
+            self.settle()
+            self.assertEqual(g.solidBarrier(), 0)
+            g.frames(120)
+            self.assertEqual((g.hiddenArms(), round(g.barrier(), 2)), (0, 0))
+            # another mod does: the way is free once the barrier has opened
+            self.lua.execute('be.reloadCollision()')
+            self.assertEqual(g.solidBarrier(), 2)
+            n = g.calls.collision
+            self.lua.execute('car.x, car.z = -120, 61')
+            for _ in range(150):
+                g.M.onUpdate(0.03)
+            self.assertEqual((g.solidBarrier(), g.calls.collision, g.hiddenArms()), (0, n + 1, 0))  # read once more, not again and again
+            self.assertGreater(g.barrier(), 0.95)
+            # while Endless Summer works they are away, so it cannot come to that
+            self.lua.execute("""car.x, car.z = 20, 63 atWork = true
+              extensions = { isExtensionLoaded = function(n) return n == 'endlessSummer' end, endlessSummer = { keepFree = function() end, release = function() end, planting = function() return false end, working = function() return atWork end } }""")
+            g.frames(100)
+            self.assertEqual(g.hiddenArms(), 2)
+            self.lua.execute('be.reloadCollision() atWork = false')
+            g.frames(150)
+            self.assertEqual((g.solidBarrier(), g.hiddenArms(), round(g.barrier(), 2), g.errors()), (0, 0, 0, ''))
+            self.lua.execute('extensions = nil')
 
     def test_the_jump_goes_away_during_a_repair(self):
         g = self.cliff(jumpCount=4)
