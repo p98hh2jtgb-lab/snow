@@ -999,7 +999,8 @@ def small_roads():
         far = np.asarray(Image.open(TERRAIN / f'es_{name}_b_512.color.png').convert('RGB'), float)[:1, :1]
         fine = Image.open(TERRAIN / f'es_{name}_d_1024.color.png').convert('RGB')
         wide = {'concrete': 6, 'mountain': 5, 'soil': 4}.get(name, 2.6) / size * N
-        fine = np.asarray(fine.crop((int(N * 0.18), int(N * 0.18), int(N * 0.18 + wide), int(N * 0.18 + wide * 0.596))).resize((416, 248), Image.LANCZOS), float)
+        at = min(N * 0.18, N - wide)
+        fine = np.asarray(fine.crop((int(at), int(at), int(at + wide), int(at + wide * 0.596))).resize((416, 248), Image.LANCZOS), float)
         img = Image.fromarray(np.clip((far + fine - 127.5) * 1.12, 0, 255).astype(np.uint8), 'RGB')
         img.resize((208, 124), Image.LANCZOS).save(APP / f'road_{i + 1}.jpg', quality=86)
 

@@ -17,6 +17,13 @@
     .endless-roads .busy i { display: block; width: 35%; height: 100%; background: var(--accent); animation: er-run 1.1s linear infinite; }
     @keyframes er-run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 
+    .endless-roads .pin { display: flex; flex: none; gap: 6px; padding: 0 12px 9px; }
+    .endless-roads .pin button { display: flex; align-items: center; justify-content: center; flex: 1 1 auto; gap: 5px; min-height: 28px; padding: 2px 6px; border-radius: 9px; font-size: 11.5px; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
+    .endless-roads .pin button svg { flex: none; width: 15px; height: 15px; }
+    .endless-roads .pin button:hover { background: rgba(255, 255, 255, 0.2); }
+    .endless-roads .pin button:disabled { opacity: 0.4; cursor: default; }
+    .endless-roads .pin button.main, .endless-roads .pin button.main:hover { background: var(--accent); }
+
     .endless-roads .tabs { display: flex; flex: none; gap: 2px; padding: 0 8px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
     .endless-roads .tabs button { position: relative; flex: 1 1 0; min-width: 0; padding: 6px 0 5px; border-radius: 9px; font-size: 10px; letter-spacing: -0.01em; opacity: 0.62; }
     .endless-roads .tabs button svg { margin: 0 auto 3px; }
@@ -71,6 +78,8 @@
     .endless-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
     .endless-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #ffc065; }
     .endless-jump.crash span { color: #ff8a66; }
+    .endless-jump.fixed b { font-size: 10vh; }
+    .endless-jump.fixed span { color: #7dff9b; }
     @keyframes er-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
     .endless-roads .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
     .endless-roads .steps .off { color: #ffb4a0; }
@@ -82,22 +91,6 @@
     .endless-roads .grid .pic svg { width: 32px; height: 32px; }
     .endless-roads .live { color: #fff; background: #d8372a; }
     .endless-roads .live:hover { background: #e5483a; }
-
-    .endless-fix { position: fixed; z-index: 1001; top: 7vh; left: 50%; width: 62vh; height: 50vh; margin-left: -31vh; pointer-events: none; animation: er-fix-out 0.35s 2.3s ease-in both; }
-    .endless-fix img { position: absolute; display: block; }
-    .endless-fix .burst { left: 0; top: 0; width: 100%; animation: er-fix-burst 0.45s cubic-bezier(0.2, 1.7, 0.4, 1) both; }
-    .endless-fix .gear { width: 17vh; height: 17vh; }
-    .endless-fix .gear.a { left: -2vh; top: 31vh; animation: er-fix-pop 0.3s 0.12s both, er-fix-turn 2.4s linear infinite; }
-    .endless-fix .gear.b { left: 47vh; top: 4vh; width: 13vh; height: 13vh; animation: er-fix-pop 0.3s 0.2s both, er-fix-turn 1.8s linear infinite reverse; }
-    .endless-fix .tool { left: 45vh; top: 33vh; width: 18vh; height: 18vh; transform-origin: 30% 70%; animation: er-fix-pop 0.3s 0.25s both, er-fix-swing 0.5s 0.5s ease-in-out 3 alternate; }
-    .endless-fix .word { left: -9vh; top: 14vh; width: 80vh; animation: er-fix-word 0.42s 0.16s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
-    .endless-fix b { position: absolute; left: 50%; top: 40.5vh; padding: 1vh 2.4vh 1.1vh; transform: translateX(-50%) rotate(-3deg) skewX(-10deg); white-space: nowrap; color: #ffd84a; background: #17130d; border: 0.35vh solid #fff; font: 800 3.6vh/1 "Open Sans", "Segoe UI", sans-serif; letter-spacing: 0.05em; animation: er-fix-pop 0.3s 0.5s both; }
-    @keyframes er-fix-burst { from { transform: scale(0) rotate(-40deg); } to { transform: none; } }
-    @keyframes er-fix-word { from { transform: scale(3.2) rotate(9deg); opacity: 0; } to { transform: none; opacity: 1; } }
-    @keyframes er-fix-pop { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes er-fix-turn { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-    @keyframes er-fix-swing { from { transform: rotate(-22deg); } to { transform: rotate(24deg); } }
-    @keyframes er-fix-out { from { transform: none; opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
   </style>
 
   <div class="card">
@@ -108,6 +101,11 @@
       <input type="checkbox" ng-if="s" ng-checked="s.enabled" ng-click="set('enabled', !s.enabled)" title="On or off">
     </div>
     <div class="busy" ng-if="s.busy || s.drive.busy || s.jumpBusy || s.closedBusy"><i></i></div>
+
+    <div class="pin" ng-if="s">
+      <button ng-click="run('pin')" ng-disabled="!s.level" title="Remembers where the car stands now"><svg viewBox="0 0 24 24"><path d="M12 21.5c-4-5-6.5-8.3-6.5-11.6a6.5 6.5 0 0 1 13 0c0 3.3-2.5 6.6-6.5 11.6zM12 7.4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5"/></svg>{{ s.pin ? 'Save new place' : 'Save this place' }}</button>
+      <button ng-class="{main: s.pin}" ng-click="run('pinBack')" ng-disabled="!s.pin" title="Brings the car back to the saved place, repaired"><svg viewBox="0 0 24 24"><path d="M9 6L4 11l5 5M4.5 11H15a5 5 0 0 1 0 10h-3"/></svg>Back to it</button>
+    </div>
 
     <div class="tabs" ng-if="s">
       <button ng-repeat="p in pages" ng-class="{on: view.page === p.id}" ng-click="view.page = p.id">
@@ -156,7 +154,7 @@
           <div><span>Speed you need</span><span>{{ s.jumpInfo.speed }} km/h</span></div>
           <div><span>Gap</span><span>{{ s.jumpInfo.gap }} m</span></div>
           <div><span>Run-up</span><span>{{ s.jumpInfo.run }} m</span></div>
-          <div><span>Wavy ground after it</span><span>{{ s.jumpInfo.long }} m, {{ s.jumpInfo.down }} m down</span></div>
+          <div><span>Broken road after it</span><span>{{ s.jumpInfo.long }} m, {{ s.jumpInfo.down }} m down</span></div>
           <div ng-if="s.jumpInfo.best"><span>Longest so far</span><span>{{ s.jumpInfo.best }} m</span></div>
         </div>
         <p class="note" ng-if="!s.enabled">Turn the mod on to build a jump.</p>
@@ -164,12 +162,13 @@
       </div>
 
       <div ng-switch-when="roads">
-        <h4>Dirt roads</h4>
+        <h4>What dirt roads are made of</h4>
         <div class="grid three">
           <button ng-repeat="r in roads" ng-class="{on: s.roads === r.id}" ng-click="set('roads', r.id)"><span class="pic" ng-style="r.style"></span><span class="cap">{{ r.name }}</span></button>
         </div>
         <button class="wide" ng-click="set('roads', 0)" ng-disabled="!s.roads">{{ s.roads ? 'Back to how they were' : 'They are as they were' }}</button>
-        <p class="note" ng-if="s.enabled && s.roads && !s.busy">{{ s.grounds.roads ? 'Changed: ' + s.grounds.roads : 'This map has no dirt roads the mod knows' }}{{ s.counts.decals ? ', ' + s.counts.decals + ' decals' : '' }}</p>
+        <p class="note" ng-if="s.enabled && s.roads && !s.busy && !(s.scene && s.drive.stands)">{{ s.grounds.roads ? 'Changed: ' + s.grounds.roads : 'This map has no dirt roads the mod knows' }}{{ s.counts.decals ? ', ' + s.counts.decals + ' decals' : '' }}</p>
+        <p class="note" ng-if="s.enabled && s.roads && s.scene && s.drive.stands">A land stands now, page Scene. The roads show again when it goes.</p>
         <p class="note" ng-if="!s.enabled">Turn the mod on to see them.</p>
       </div>
 
@@ -183,13 +182,13 @@
           <h4>On this map</h4>
           <div><span>Drive</span><span>{{ s.drive.metres }} m, {{ time(s.drive.seconds) }}</span></div>
           <div ng-repeat="j in s.drive.jumps | limitTo: 6 track by $index"><span>Jump {{ $index + 1 }}</span><span>{{ j[1] }} m at {{ j[0] }} km/h</span></div>
-          <div ng-if="s.drive.houses"><span>Houses</span><span>{{ s.drive.houses }}</span></div>
         </div>
-        <h4>2. Another scene round it</h4>
+        <h4>2. Another land round it</h4>
         <div class="grid">
           <button ng-class="{on: s.scene === 0}" ng-click="set('scene', 0)"><span class="pic map-pic"><svg viewBox="0 0 24 24"><path d="M2.5 19L9 8l4 6.5 2.5-3.5 6 8zM17 6.5a1.6 1.6 0 1 0 0-.1"/></svg></span><span class="cap">The map as it is</span></button>
           <button ng-repeat="c in scenes" ng-class="{on: s.scene === c.id}" ng-click="set('scene', c.id)" ng-disabled="!s.drive.metres || s.drive.recording"><span class="pic" ng-style="c.style"></span><span class="cap">{{ c.name }}</span></button>
         </div>
+        <p class="note" ng-if="s.scene && s.drive.stands">All the ground of the map looks like it now. Where you drove it is as hard and as high as before.</p>
         <h4>3. The same way again</h4>
         <div class="pair">
           <button class="wide" ng-click="run('sceneStart')" ng-disabled="!s.drive.metres || s.drive.recording">Car to the start</button>
