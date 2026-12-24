@@ -56,26 +56,9 @@
     .endless-summer .grid .pic svg { width: 28px; height: 28px; }
 
     .endless-summer .wide { width: 100%; min-height: 32px; margin-top: 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.1); }
-    .endless-summer .wide:hover, .endless-summer .small:hover, .endless-summer .key:hover { background: rgba(255, 255, 255, 0.2); }
+    .endless-summer .wide:hover, .endless-summer .key:hover { background: rgba(255, 255, 255, 0.2); }
     .endless-summer .key { flex: none; padding: 3px 5px 2px; border-radius: 8px; font-size: 9.5px; line-height: 1.2; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
     .endless-summer .key svg { width: 15px; height: 15px; margin: 0 auto; }
-    .endless-summer .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; }
-    .endless-summer .small { flex: none; padding: 3px 9px; border-radius: 7px; background: rgba(255, 255, 255, 0.1); }
-    .endless-summer .count { display: flex; align-items: center; gap: 4px; }
-    .endless-summer .count button { width: 30px; height: 26px; border-radius: 8px; font-size: 16px; line-height: 1; text-align: center; background: rgba(255, 255, 255, 0.1); }
-    .endless-summer .count button:hover { background: rgba(255, 255, 255, 0.2); }
-    .endless-summer .count button:disabled { opacity: 0.35; cursor: default; }
-    .endless-summer .count b { min-width: 40px; text-align: center; }
-    .endless-summer .main { font-weight: 700; color: var(--ink); background: var(--accent); }
-    .endless-summer .main:hover { background: var(--accent); filter: brightness(1.12); }
-    .endless-summer .pair { display: flex; gap: 7px; }
-    .endless-summer .pair .wide { margin-top: 7px; }
-    .endless-summer .wide:disabled { opacity: 0.45; cursor: default; }
-    .endless-jump { position: fixed; z-index: 1000; top: 16%; left: 0; right: 0; pointer-events: none; text-align: center; color: #fff; text-shadow: 0 3px 0 #17230a, 0 0 26px rgba(0, 0, 0, 0.65); font-family: "Open Sans", "Segoe UI", sans-serif; animation: es-pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1); }
-    .endless-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
-    .endless-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #c9f06a; }
-    .endless-jump.crash span { color: #ff8a66; }
-    @keyframes es-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
     .endless-summer .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
     .endless-summer .steps .off { color: #ffb4a0; }
   </style>
@@ -108,47 +91,6 @@
         <h4>Sky</h4>
       </div>
 
-      <div ng-switch-when="bridges">
-        <h4>Road closed behind me</h4>
-        <div class="bad" ng-if="s.closedProblem">{{ s.closedProblem }}</div>
-        <div class="pair">
-          <button class="wide main" ng-click="closeHere()" ng-disabled="!s.enabled || s.closedBusy">{{ s.closedBusy ? 'Closing the road…' : 'Close it here' }}</button>
-          <button class="wide" ng-if="s.closed && s.closedInfo" ng-click="set('closed', false)">Open again</button>
-        </div>
-        <p class="note" ng-if="!s.closedInfo && !s.closedBusy">Stop on the road first. White start lines in front of the car, barriers 2 m behind it, then a burning meteor.</p>
-        <p class="note" ng-if="s.closedInfo && !s.closedInfo.meteor">No room for the meteor: drive a little further from the end of the road and close it again.</p>
-        <h4>The bridge under my car</h4>
-        <div class="bad" ng-if="s.bridgeProblem">{{ s.bridgeProblem }}</div>
-        <div class="grid">
-          <button ng-repeat="b in bridges" ng-class="{on: s.bridge === b.id}" ng-click="set('bridge', b.id)"><span class="pic" ng-style="b.style"></span><span class="cap">{{ b.name }}</span></button>
-        </div>
-        <button class="wide" ng-click="set('bridge', 0)" ng-disabled="!s.bridge">{{ s.bridge ? 'Back to how it was' : 'It is as it was' }}</button>
-        <p class="note" ng-if="s.enabled && s.bridge && s.bridgeInfo">{{ s.bridgeInfo.length }} m long, {{ s.bridgeInfo.arches ? s.bridgeInfo.arches + ' arches, ' : '' }}{{ s.bridgeInfo.lamps }} lamps</p>
-        <p class="note" ng-if="!s.enabled">Turn the mod on to see the bridge.</p>
-        <h4>Bridges I placed</h4>
-      </div>
-      <div ng-switch-when="jump">
-        <h4>What to jump over</h4>
-        <div class="bad" ng-if="s.jumpProblem">{{ s.jumpProblem }}</div>
-        <div class="grid">
-          <button ng-repeat="j in jumps" ng-class="{on: s.jump === j.id}" ng-click="set('jump', j.id)"><span class="pic" ng-style="j.style"></span><span class="cap">{{ j.name }}</span></button>
-        </div>
-        <button class="wide main" ng-click="jumpHere()" ng-disabled="!s.enabled || s.jumpBusy">{{ s.jumpBusy ? 'Building the jump…' : 'Build it here' }}</button>
-        <div class="pair" ng-if="s.jump && s.jumpInfo">
-          <button class="wide" ng-click="jumpStart()">Car to the start</button>
-          <button class="wide" ng-click="set('jump', 0)">Take it away</button>
-        </div>
-        <div class="steps" ng-if="s.jump && s.jumpInfo">
-          <h4>The jump</h4>
-          <div><span>Speed you need</span><span>{{ s.jumpInfo.speed }} km/h</span></div>
-          <div><span>Gap</span><span>{{ s.jumpInfo.gap }} m</span></div>
-          <div><span>Run-up</span><span>{{ s.jumpInfo.run }} m</span></div>
-          <div><span>Hard ground</span><span>{{ s.jumpInfo.long }} m, {{ s.jumpInfo.down }} m down</span></div>
-          <div ng-if="s.jumpInfo.best"><span>Longest so far</span><span>{{ s.jumpInfo.best }} m</span></div>
-        </div>
-        <p class="note" ng-if="!s.enabled">Turn the mod on to build a jump.</p>
-        <p class="note" ng-if="s.enabled && !s.jumpInfo && !s.jumpBusy">The start is where the car stands now, and the jump goes where its nose points. With a cliff 150 m ahead the ramp ends at its edge.</p>
-      </div>
       <div ng-switch-when="info">
         <div class="bad" ng-if="s.needsReload">The FPS stayed low. Load the map again.</div>
         <div class="bad" ng-if="s.error">{{ s.error }}</div>
@@ -161,18 +103,12 @@
 
       <div ng-repeat="v in sliders" ng-if="v.page === view.page">
         <h4>{{ label(v) }}</h4>
-        <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === value(v, $index)}" ng-click="set(v.key, value(v, $index))">{{ name }}</button></div>
+        <div class="choice"><button ng-repeat="name in v.names" ng-class="{on: s[v.key] === $index}" ng-click="set(v.key, $index)">{{ name }}</button></div>
       </div>
-      <div class="row" ng-if="view.page === 'jump' && s.slow"><span>It lasts</span><span class="count"><button ng-click="set('slowTime', s.slowTime - 1)" ng-disabled="s.slowTime <= 1">&minus;</button><b>{{ s.slowTime }} s</b><button ng-click="set('slowTime', s.slowTime + 1)" ng-disabled="s.slowTime >= 15">+</button></span></div>
-      <h4 ng-if="view.page === 'nature' || view.page === 'roads'">{{ view.page === 'roads' ? 'Tracks' : 'Details' }}</h4>
+      <h4 ng-if="view.page === 'nature'">Details</h4>
       <label ng-repeat="w in switches" ng-if="w.page === view.page && shown(w)"><span>{{ label(w) }}</span><input type="checkbox" ng-checked="s[w.key]" ng-click="set(w.key, !s[w.key])"></label>
 
       <button class="wide" ng-if="view.page === 'weather'" ng-click="noon()">Set time to noon</button>
-
-      <div ng-if="view.page === 'bridges' && s.keep">
-        <div class="row" ng-if="s.placed.count"><span>{{ s.placed.count }} {{ s.placed.count === 1 ? 'piece' : 'pieces' }} remembered{{ s.placed.restored ? ', ' + s.placed.restored + ' put back' : '' }}</span><button class="small" ng-click="forget()">Forget</button></div>
-        <div class="bad" ng-if="s.placed.problem">{{ s.placed.problem }}</div>
-      </div>
 
       <div ng-if="view.page === 'info'">
         <h4>On this map</h4>
@@ -184,7 +120,7 @@
           <div ng-if="s.water"><span>Rivers and water{{ s.water === 4 && s.counts.water ? ' (lava)' : '' }}</span><span>{{ s.counts.water || 'none' }}</span></div>
           <div ng-if="t && s.tracks"><span>Tyre tracks</span><span>{{ t.prints }} + {{ t.roads }}, {{ t.ms.toFixed(2) }} ms</span></div>
         </div>
-        <p class="note" ng-if="s.enabled && !s.busy && s.terrain && s.roads">Dirt roads: {{ s.grounds.roads || 'none' }}, {{ s.counts.decals }} decals. Left alone: {{ s.grounds.alone || 'none' }}</p>
+        <p class="note" ng-if="s.enabled && !s.busy && s.terrain && s.alone">Left alone: {{ s.alone }}</p>
         <p class="note" ng-if="s.enabled && !s.busy && s.left.length">Still standing: <span ng-repeat="t in s.left">{{ $index ? ', ' : '' }}{{ t.name }} {{ t.count }}</span></p>
         <p class="note">Version {{ s.version }}</p>
       </div>

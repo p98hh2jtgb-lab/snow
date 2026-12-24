@@ -2,9 +2,9 @@
   "domElement": "<endless-summer></endless-summer>",
   "name": "Endless Summer",
   "types": ["ui.apps.categories.utility"],
-  "description": "Turn any map into a green summer jungle or a golden autumn forest, any bridge into one of eight new ones, build a big jump over trains, and close the road behind you",
+  "description": "Turn any map into a green summer jungle or a golden autumn forest: ground, trees, flowers, sky and water. Bridges, jumps and roads are in Endless Roads",
   "css": {"left": "20px", "top": "120px", "width": "290px", "height": "640px"},
   "author": "p98hh2jtgb-lab",
-  "version": "1.9",
+  "version": "2.0",
   "directive": "endlessSummer"
 }

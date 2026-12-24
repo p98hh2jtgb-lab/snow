@@ -1,0 +1,4 @@
+{
+  "endlessRoads_toggle": {"cat": "gameplay", "order": 92, "ctx": "tlua", "onDown": "extensions.endlessRoads.toggle()", "title": "Endless Roads on/off", "desc": "Builds what is chosen, or takes all of it away"},
+  "endlessRoads_panel": {"cat": "gameplay", "order": 93, "ctx": "tlua", "actionMap": "EndlessRoads", "onDown": "extensions.endlessRoads.panel()", "title": "Endless Roads: show/hide the panel", "desc": "Takes the panel off the screen, or brings it back"}
+}

@@ -1,33 +1,27 @@
 -- Endless Summer: turns any map green, deserts and snow included.
 --
 -- Independent parts, each with apply() and revert():
---   terrain  natural terrain materials get green textures (roads and beaches stay), dirt roads can become asphalt,
---            gravel or dark soil
+--   terrain  natural terrain materials get green textures (roads and beaches stay)
 --   grass    GroundCover objects grow low leafy plants and flowers on those materials
 --   plants   dry bushes, grass and leaves are tinted green
 --   trees    the map's own trees make room for the jungle
 --   jungle   palms and tropical bushes all over the map (endlessSummer/jungle.lua)
 --   sky      fewer clouds, less fog
---   jump     a run-up, a ramp, trains above lava and a landing at the place the player chose (endlessSummer/jump.lua)
 --   water    rivers, lakes and the sea get a summer colour or become lava (endlessSummer/water.lua)
 --   tracks   the player's tyres leave tracks on the green ground (endlessSummer/tracks.lua)
---   bridge   one bridge, chosen by the player, gets a new design (endlessSummer/bridge.lua)
---   closed   the road behind the car is closed by a meteor, with start lines in front (endlessSummer/closed.lua)
 --   leaves   only in autumn: leaves fall round the camera (endlessSummer/leaves.lua)
 -- There are two seasons, summer and autumn. In autumn the same parts make the ground, the plants and the forest golden
 -- (endlessSummer/autumn.lua) and the sun low.
+-- Bridges, the jump, the look of dirt roads and the scenes are in a mod of their own, Endless Roads. Each works without the other. It
+-- calls keepFree() and release() here, so that no plant grows where it builds.
 -- Everything is runtime only. Switching off puts the original values back.
 -- The parts go on one after the other. The frame rate is measured after each, and a part that ruins it is
 -- switched off again. The panel lists the numbers.
 
 local util = require('ge/extensions/endlessSummer/util')
 local autumn = require('ge/extensions/endlessSummer/autumn')
-local bridge = require('ge/extensions/endlessSummer/bridge')
-local closed = require('ge/extensions/endlessSummer/closed')
-local jump = require('ge/extensions/endlessSummer/jump')
 local jungle = require('ge/extensions/endlessSummer/jungle')
 local leaves = require('ge/extensions/endlessSummer/leaves')
-local placed = require('ge/extensions/endlessSummer/placed')
 local tracks = require('ge/extensions/endlessSummer/tracks')
 local water = require('ge/extensions/endlessSummer/water')
 local field, hasAny, objectsOf = util.field, util.hasAny, util.objectsOf
@@ -40,7 +34,7 @@ local ART = '/art/endlessSummer/'
 local GRASS_MATERIAL = 'endlessSummer_grass'
 local AUTUMN_MATERIAL = 'endlessSummer_autumn_plants'
 local COVER_PREFIX = 'endlessSummer_cover_'
-local VERSION = '1.9'         -- same as in ui/modules/apps/EndlessSummer/app.json
+local VERSION = '2.0'         -- same as in ui/modules/apps/EndlessSummer/app.json
 local SETTINGS_VERSION = 4    -- settings saved by an older version are not used, they were too heavy
 local MAX_LAYERS = 4          -- terrain layers with ground plants at once, each costs frame time
 local PLANTS_PER_FRAME = 2    -- material reloads per frame, so switching does not freeze the game
@@ -48,7 +42,8 @@ local MEASURE_SKIP = 0.6      -- seconds left out after a change, before the fra
 local MEASURE_TIME = 1        -- seconds of measuring
 local BAD_FPS = 30            -- a part is switched off when it takes the game below this ...
 local BAD_SHARE = 0.6         -- ... and below this share of the frame rate it had before
-local START_DELAY = 3       -- seconds after a level start before the map is changed
+local START_DELAY = 3         -- seconds after a level start before the map is changed
+local PATIENCE = 30           -- seconds it waits for Endless Roads at most
 
 local DEFAULTS = {
   enabled = false,
@@ -56,7 +51,6 @@ local DEFAULTS = {
   terrain = true,
   rocks = false,    -- moss on rocks and cliffs
   beaches = true,   -- keep beach sand on maps that have water
-  roads = 1,        -- dirt roads: 0 as they are, else a number in ROAD_LOOKS
   grass = 1,        -- low ground plants: 0 off, 1 low, 2 medium, 3 high
   jungle = 1,       -- palms and tropical bushes, in autumn birches, beeches and oaks: 0 off, 1 low, 2 medium, 3 high
   swapTrees = true, -- the jungle takes the place of the map's own trees
@@ -64,15 +58,6 @@ local DEFAULTS = {
   plants = true,
   sky = true,
   water = 1,        -- 0 as it is, else a number in LOOKS of water.lua
-  bridge = 0,       -- the bridge the player chose: 0 as it is, else a number in DESIGNS of bridge.lua
-  closed = false,   -- the closed road behind the place the player chose, and the start lines (endlessSummer/closed.lua)
-  jump = 0,         -- the big jump at the place the player chose: 0 none, 1 over trains, 2 over lorries (endlessSummer/jump.lua)
-  jumpCount = 6,    -- over how many
-  slow = 2,         -- slow motion in the air: 0 none, 1 half the speed, 2 a quarter, 3 an eighth
-  slowTime = 2,     -- for how many seconds from the take-off
-  mend = true,      -- a broken car that comes to the START is repaired (endlessSummer/repair.lua)
-  ring = false,     -- a ring of fire above them
-  keep = true,      -- bridges the player placed are remembered and put back (endlessSummer/placed.lua), also with the summer off
   tracks = true,    -- tyre tracks on the green ground
   leaves = true,    -- falling leaves, only in autumn
   guard = true,     -- switch off a part that ruins the frame rate
@@ -115,26 +100,18 @@ local BASE_SIZES = { [512] = true, [1024] = true, [2048] = true, [4096] = true, 
 local FINE_SIZES = { [512] = true, [1024] = true, [2048] = true }
 
 -- How a painted terrain material looks and feels. The textures are es_<base or name>_b, `detail` is the grain close up.
--- `flat` takes the ruts and lumps of the old ground out of the picture.
 local LOOKS = {
   lush = { macro = '0.12 0.18', detail = 'es_detail', size = 3, strength = '0.3 0', grip = 'GRASS' },
   moss = { macro = '0.12 0.18' }, -- rocks keep their own detail, so they still look like rock under the moss
   fall = { macro = '0.14 0.18', detail = 'es_leaves', size = 4, strength = '0.6 0', grip = 'GRASS' },
   fallRock = { base = 'fall', macro = '0.12 0.18' },
-  asphalt = { macro = '0.06 0.08', detail = 'es_stone', size = 2, strength = '0.35 0', grip = 'ASPHALT', flat = true,
-    tint = { 0.55, 0.70, 0.95 } },
-  gravel = { macro = '0.1 0.12', detail = 'es_stone', size = 4, strength = '0.55 0', grip = 'GRAVEL', tint = { 0.85, 1, 1.2 } },
-  soil = { macro = '0.15 0.15', detail = 'es_stone', size = 3, strength = '0.4 0', tint = { 0.55, 0.52, 0.48 } },
 }
-local ROAD_LOOKS = { 'asphalt', 'gravel', 'soil' }
 local AUTUMN_LOOKS = { lush = 'fall', moss = 'fallRock' }
-local FLAT = { normalMacroStrength = '0.1 0.1', normalDetailStrength = '0.5 0', aoMacroStrength = '0.2 0.2', aoDetailStrength = '0.2 0' }
 
 local settings = {}
 local active = {}     -- part name -> key it was applied with
 local saved = {}      -- terrain: list of { id, field, value }
 local painted = {}    -- terrain: the changed materials, { name, slots = { { block id, index } } }
-local roadDirt = {}   -- the dirt materials of decal roads: { id, field, value }
 local newGrip = false -- terrain: the physics have to read the ground again
 local terrainQueue = {} -- "block index" -> { block id, index, name }, materials the engine has to read again
 local survey = nil    -- by terrain material name: { share = of it under roads, area = square metres }, once per level
@@ -152,8 +129,8 @@ local env = {}        -- number in ENV, or 'time' -> { before, set }
 local startTimer = nil
 local lastError = nil
 local hidden = false             -- the panel is off the screen
-local grounds = { roads = '', alone = '' } -- names of the ground materials that became a road and that were left alone
-local counts = { water = 0, terrain = 0, roads = 0, decals = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
+local alone = ''                 -- names of the ground materials that were left alone
+local counts = { water = 0, terrain = 0, grass = 0, plants = 0, jungle = 0, oldTrees = 0 }
 local clock = os.clockhp or os.clock
 
 -- helpers -------------------------------------------------------------------------------------
@@ -326,9 +303,6 @@ local function paintPbr(layer, name)
     setTerrainField(layer, 'normalDetailTex', ART .. 'terrain/' .. look.detail .. '_nm_' .. detail .. '.normal.png')
     setTerrainField(layer, 'normalDetailTexSize', metres(layer, look.size))
   end
-  if look.flat then
-    for key, value in pairs(FLAT) do setTerrainField(layer, key, value) end
-  end
   return true
 end
 
@@ -338,7 +312,7 @@ local function paintClassic(layer, name)
   return true
 end
 
--- All green ground on a map uses the very same textures, and so do all dirt roads. The engine packs and keeps a set for
+-- All green ground on a map uses the very same textures. The engine packs and keeps a set for
 -- every different combination, so taking over the maps of the largest material of its kind saves video memory and loading time.
 local SHARED = {}
 for _, group in ipairs({ 'baseColor', 'normal', 'roughness', 'ao', 'height' }) do
@@ -383,80 +357,18 @@ local function updateTerrain()
   newGrip = false
 end
 
--- Dirt also lies on the ground as decal roads: tyre ruts, washed out soil, whole paths. They keep their shape, which
--- comes from their opacity map, and get the colour of the new road.
-local DIRT = { 'dirt', 'mud', 'soil', 'sand', 'gravel', 'dust', 'clay', 'tiretrack', 'tire_track', 'tyretrack', 'tyre_track',
-  'path', 'trail' }
-local NO_DIRT = { 'line', 'paint', 'crack', 'skid', 'repair', 'water', 'puddle', 'grass', 'leaves', 'race', 'beach',
-  'marker', 'invisible', 'snow' }
-
--- Is this the name of a decal road material that shows dirt?
-function M.isDirt(name)
-  name = name:lower()
-  return hasAny(name, DIRT) and not (hasAny(name, NO_DIRT) or hasAny(name, PAVED) or isRail(name) or name:find(TAG:lower(), 1, true))
-end
-
--- `sandStays`: the map keeps its beach, so what lies on the sand keeps its colour as well
-local function paintDecalRoads(name, sandStays)
-  local look, seen = LOOKS[name], {}
-  local function set(mat, key, value, default)
-    local before = field(mat, key)
-    roadDirt[#roadDirt + 1] = { id = mat:getId(), field = key, value = before ~= '' and before or default }
-    mat:setField(key, 0, value)
-  end
-  for _, road in ipairs(objectsOf('DecalRoad')) do
-    local material = field(road, 'material')
-    if not seen[material] then
-      seen[material] = true
-      local mat = M.isDirt(material) and not (sandStays and material:lower():find('sand', 1, true)) and scenetree.findObject(material)
-      local pbr = mat and field(mat, 'baseColorMap') ~= '' and field(mat, 'opacityMap') ~= ''
-      if pbr then
-        set(mat, 'baseColorMap', ART .. 'roads/es_road_' .. name .. '_b.color.png')
-        set(mat, 'baseColorFactor', '1 1 1 1', '1 1 1 1')
-        if look.flat then set(mat, 'normalMapStrength', '0.3', '1') end
-      elseif mat and field(mat, 'colorMap') ~= '' then -- picture and shape in one file, so it can only be tinted
-        set(mat, 'diffuseColor', string.format('%.2f %.2f %.2f 1', unpack(look.tint)), '1 1 1 1')
-      end
-      if pbr or mat and field(mat, 'colorMap') ~= '' then
-        mat:flush()
-        mat:reload()
-        counts.decals = counts.decals + 1
-      end
-    end
-  end
-end
-
-local function restoreDecalRoads()
-  local mats = {}
-  for i = #roadDirt, 1, -1 do
-    local d = roadDirt[i]
-    local mat = scenetree.findObjectById(d.id)
-    if mat then
-      mat:setField(d.field, 0, d.value)
-      mats[d.id] = mat
-    end
-  end
-  for _, mat in pairs(mats) do
-    mat:flush()
-    mat:reload()
-  end
-  roadDirt, counts.decals = {}, 0
-end
-
 local terrain = {}
 
 function terrain.key()
-  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' roads=' .. settings.roads .. ' season=' .. settings.season)
+  return settings.terrain and ('rocks=' .. tostring(settings.rocks) .. ' beaches=' .. tostring(settings.beaches) .. ' season=' .. settings.season)
 end
 
 function terrain.apply()
-  local road = ROAD_LOOKS[settings.roads]
   local first = {} -- texture set and look -> the largest material with it
-  local names = { roads = {}, alone = {} }
-  local sandStays = false
-  counts.terrain, counts.roads = 0, 0
+  local left = {}
+  counts.terrain = 0
   for _, layer in ipairs(terrainLayers()) do
-    local name = isAutumn() and AUTUMN_LOOKS[layer.kind] or layer.kind or layer.road and road
+    local name = isAutumn() and AUTUMN_LOOKS[layer.kind] or layer.kind
     local done
     if name then
       local key = layer.set .. ' ' .. name
@@ -473,16 +385,13 @@ function terrain.apply()
     if done then
       setGrip(layer, LOOKS[name].grip)
       painted[#painted + 1] = layer
-      local what = layer.road and 'roads' or 'terrain'
-      counts[what] = counts[what] + 1
+      counts.terrain = counts.terrain + 1
+    elseif layer.name ~= '' and not layer.road then
+      left[#left + 1] = layer.name
     end
-    if not done and layer.name:lower():find('beach', 1, true) then sandStays = true end
-    if layer.road and done then table.insert(names.roads, layer.name)
-    elseif not done and layer.name ~= '' then table.insert(names.alone, layer.name) end
   end
-  grounds = { roads = table.concat(names.roads, ', '), alone = table.concat(names.alone, ', ') }
+  alone = table.concat(left, ', ')
   readAgain(painted)
-  if road then paintDecalRoads(road, sandStays) end
 end
 
 function terrain.revert()
@@ -495,8 +404,7 @@ function terrain.revert()
   terrainQueue = {}
   readAgain(painted) -- shows after the next updateTerrain()
   saved, painted = {}, {}
-  counts.terrain, counts.roads, grounds = 0, 0, { roads = '', alone = '' }
-  restoreDecalRoads()
+  counts.terrain, alone = 0, ''
 end
 
 -- grass ---------------------------------------------------------------------------------------
@@ -857,81 +765,12 @@ function falling.revert() leaves.stop() end
 
 -- control -------------------------------------------------------------------------------------
 
--- the bridge ------------------------------------------------------------------------------------
-
-local span = {}
-
--- The spot on this map where the player stood when he chose the bridge, { x, y, z }, or nil
-local function bridgeSpot()
-  local at = settings.bridges[getMissionFilename()]
-  return type(at) == 'table' and tonumber(at[1]) and tonumber(at[2]) and tonumber(at[3]) and at or nil
-end
-
--- The bridge under the player's car becomes the one that gets the look. Is there one, here or from before?
-local function chooseBridge()
-  local car = be:getPlayerVehicle(0)
-  local p = car and car:getPosition()
-  if p and not (bridgeSpot() and bridge.isOn(p.x, p.y, p.z)) and bridge.isBridge(p.x, p.y, p.z) then
-    settings.bridges[getMissionFilename()] = { p.x, p.y, p.z }
-  end
-  return bridgeSpot() ~= nil
-end
-
-function span.key()
-  local at = bridgeSpot()
-  return settings.bridge > 0 and at and string.format('%d %.2f %.2f %.2f', settings.bridge, at[1], at[2], at[3])
-end
-function span.apply() bridge.start(bridgeSpot(), settings.bridge) end
-function span.revert(leaving) bridge.stop(leaving) end
-
--- the jump --------------------------------------------------------------------------------------
-
-local leap = {}
-
--- Where the player stood on this map and which way he looked, { x, y, z, tx, ty }, or nil
-local function jumpSpot()
-  local at = settings.jumps[getMissionFilename()]
-  if type(at) ~= 'table' then return nil end
-  for i = 1, 5 do if not tonumber(at[i]) then return nil end end
-  return at
-end
-
-function leap.key()
-  local at = jumpSpot()
-  return settings.jump > 0 and at and string.format('%d %d %s %.2f %.2f %.2f %.4f %.4f', settings.jump, settings.jumpCount, tostring(settings.ring), at[1], at[2], at[3], at[4], at[5])
-end
-function leap.apply() jump.start(jumpSpot(), settings.jump, settings.jumpCount, settings.ring) end
-function leap.revert(leaving) jump.stop(leaving) end
-
--- the closed road ------------------------------------------------------------------------------
-
-local block = {}
-
--- Where the car stood on this map, which way it looked and half its length, { x, y, z, tx, ty, half }, or nil
-local function closedSpot()
-  local at = settings.closures[getMissionFilename()]
-  if type(at) ~= 'table' then return nil end
-  for i = 1, 6 do if not tonumber(at[i]) then return nil end end
-  return at
-end
-
-function block.key()
-  local at = closedSpot()
-  -- with another bridge below it, it is measured again
-  return settings.closed and at and string.format('%.2f %.2f %.2f %.4f %.4f %.2f ', unpack(at)) .. tostring(span.key())
-end
-function block.apply() closed.start(closedSpot()) end
-function block.revert(leaving) closed.stop(leaving) end
-
 -- In the order they are switched on. settings: a click on one of them gives a blocked part another try.
 -- autumn: its label in autumn
 local PARTS = {
-  { name = 'terrain', part = terrain, label = 'Green ground', autumn = 'Golden ground', settings = { terrain = true, rocks = true, beaches = true, roads = true } },
+  { name = 'terrain', part = terrain, label = 'Green ground', autumn = 'Golden ground', settings = { terrain = true, rocks = true, beaches = true } },
   { name = 'sky', part = sky, label = 'Sky', settings = { sky = true } },
   { name = 'water', part = waters, label = 'Water', settings = { water = true } },
-  { name = 'bridge', part = span, label = 'Bridge', settings = { bridge = true } }, -- before the trees, so none grows into a tower
-  { name = 'closed', part = block, label = 'Closed road', settings = { closed = true, bridge = true } }, -- after the bridge it stands on
-  { name = 'jump', part = leap, label = 'Jump', settings = { jump = true, jumpCount = true, ring = true } }, -- the same
   { name = 'grass', part = grass, label = 'Ground plants', settings = { grass = true, flowers = true } },
   { name = 'trees', part = trees, label = 'Old trees out', settings = { swapTrees = true, jungle = true } },
   { name = 'jungle', part = palms, label = 'Palms', autumn = 'Autumn trees', settings = { swapTrees = true, jungle = true } },
@@ -952,11 +791,8 @@ end
 
 local function sendState()
   counts.jungle, counts.oldTrees, counts.water = jungle.planted, jungle.taken, water.count
-  local state = { version = VERSION, counts = counts, error = lastError, hidden = hidden, grounds = grounds, level = levelLoaded(), steps = steps,
-    needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green,
-    bridgeInfo = bridge.info, bridgeProblem = bridge.problem, jumpInfo = jump.info, jumpProblem = jump.problem, jumpBusy = jump.busy, jumpPlace = levelLoaded() and jumpSpot() ~= nil,
-    closedInfo = closed.info, closedProblem = closed.problem, closedBusy = closed.busy, closedPlace = levelLoaded() and closedSpot() ~= nil,
-    placed = { count = placed.count, restored = placed.restored, problem = placed.problem } }
+  local state = { version = VERSION, counts = counts, error = lastError, hidden = hidden, alone = alone, level = levelLoaded(), steps = steps,
+    needsReload = needsReload, left = jungle.left, busy = change and (change.part and labelOf(change.part) or 'FPS') or nil, green = autumn.green }
   for key in pairs(DEFAULTS) do state[key] = settings[key] end
   guihooks.trigger('EndlessSummerState', state)
 end
@@ -1021,9 +857,6 @@ local function nextPart()
   change.part = p
   if p then
     switchOff(p) -- its older look, when only a setting changed
-    if p.name == 'bridge' then -- the bridge is measured with nothing standing on it
-      for _, other in ipairs(PARTS) do if other.name == 'closed' then switchOff(other) end end
-    end
     -- marked active even when it fails half way, so switching off still cleans up
     active[p.name] = p.part.key()
     attempt(p.name, p.part.apply)
@@ -1031,7 +864,7 @@ local function nextPart()
     restartMeter()
   else
     log('I', TAG, string.format('%s: %d terrain materials, %d grass layers, %d plant materials, %d palms and bushes, %d old trees out',
-      settings.enabled and 'on' or 'off', counts.terrain + counts.roads, counts.grass, counts.plants, jungle.planted, jungle.taken))
+      settings.enabled and 'on' or 'off', counts.terrain, counts.grass, counts.plants, jungle.planted, jungle.taken))
     change = nil
   end
   sendState()
@@ -1100,24 +933,23 @@ local function revertAll(leaving)
   sendState()
 end
 
-local HIGHEST = { grass = 3, jungle = 3, roads = 3, water = 4, season = 2, bridge = 8, jump = 2, jumpCount = 12, slow = 3, slowTime = 15 }
-local LOWEST = { season = 1, jumpCount = 1, slowTime = 1 }
+local HIGHEST = { grass = 3, jungle = 3, water = 4, season = 2 }
+local LOWEST = { season = 1 }
+-- What the file of a version before 2.0 also holds. Endless Roads reads it once, when it has no file of its own yet, so it is written back
+local THEIRS = { 'roads', 'bridge', 'bridges', 'designs', 'closed', 'closures', 'jump', 'jumps', 'jumpCount', 'slow', 'slowTime', 'mend', 'ring', 'keep' }
 local function clampLevel(key, value) return math.max(LOWEST[key] or 0, math.min(HIGHEST[key], math.floor(value))) end
 
 local function loadSettings()
   local file = jsonReadFile(SETTINGS_FILE) or {}
   if file.version ~= SETTINGS_VERSION then file = {} end
-  if not file.designs and file.bridge and file.bridge > 1 then file.bridge = 3 end -- before 1.5: 2 white, 3 blue. Now 3 is the white one. The numbers of 1.5 still fit: 2 racing, 4 stone
-  settings.version, settings.designs = SETTINGS_VERSION, true
+  settings.version = SETTINGS_VERSION
+  for _, key in ipairs(THEIRS) do settings[key] = file[key] end
   for key, default in pairs(DEFAULTS) do
     local value = file[key]
     if type(value) ~= type(default) then value = default end
     settings[key] = value
   end
   for key in pairs(HIGHEST) do settings[key] = clampLevel(key, settings[key]) end
-  settings.bridges = type(file.bridges) == 'table' and file.bridges or {} -- level -> spot on its bridge
-  settings.closures = type(file.closures) == 'table' and file.closures or {} -- level -> spot and way of the car in front of the closed road
-  settings.jumps = type(file.jumps) == 'table' and file.jumps or {} -- level -> spot and way of its jump
 end
 
 function M.set(key, value)
@@ -1126,10 +958,6 @@ function M.set(key, value)
     return
   end
   if HIGHEST[key] then value = clampLevel(key, value) end
-  if key == 'bridge' and value > 0 and levelLoaded() and not chooseBridge() then
-    bridge.problem = bridge.NONE
-    return sendState()
-  end
   settings[key] = value
   for _, p in ipairs(PARTS) do
     if p.settings[key] or key == 'enabled' or key == 'guard' or key == 'season' then blocked[p.name] = nil end
@@ -1140,63 +968,12 @@ function M.set(key, value)
   sendState()
 end
 
--- The button "Build it here": the start is where the car stands, its nose shows the way
-function M.jumpHere()
-  local car = levelLoaded() and be:getPlayerVehicle(0)
-  if not car then
-    jump.problem = jump.NONE
-    return sendState()
-  end
-  local p, d = car:getPosition(), car:getDirectionVector()
-  local l = math.sqrt(d.x * d.x + d.y * d.y)
-  if jump.busy or l < 0.1 then return end
-  if jump.isOn(p) then -- the car would fall
-    jump.problem = jump.HERE
-    return sendState()
-  end
-  settings.jumps[getMissionFilename()] = { p.x, p.y, p.z, d.x / l, d.y / l }
-  for _, part in ipairs(PARTS) do
-    if part.name == 'jump' then switchOff(part) end -- also the same place gets another try
-  end
-  M.set('jump', math.max(1, settings.jump))
-end
-
--- The button "Close the road behind me"
-function M.closeHere()
-  local car = levelLoaded() and be:getPlayerVehicle(0)
-  if not car then
-    closed.problem = closed.NONE
-    return sendState()
-  end
-  local p, d = car:getPosition(), car:getDirectionVector()
-  local l = math.sqrt(d.x * d.x + d.y * d.y)
-  if closed.busy or l < 0.1 then return end
-  local ok, long = pcall(function() return car:getInitialLength() end)
-  local half = math.max(1.5, math.min(6, (ok and tonumber(long) or 4.8) / 2))
-  -- the place of a car is not always its middle
-  local fine, x, y = pcall(function() return car:getSpawnWorldOOBBCenterXYZ() end)
-  if not fine or not x or (x - p.x) ^ 2 + (y - p.y) ^ 2 > 16 then x, y = p.x, p.y end
-  settings.closures[getMissionFilename()] = { x, y, p.z, d.x / l, d.y / l, half }
-  for _, part in ipairs(PARTS) do
-    if part.name == 'closed' then switchOff(part) end -- also the same place gets another try
-  end
-  M.set('closed', true)
-end
-
--- The button "Car to the start"
-function M.jumpStart() attempt('jump', jump.toStart) end
-
--- From the car at the START of the jump: it is broken
-function M.repair(id)
-  local car = be:getPlayerVehicle(0)
-  if car and car:getId() == id and active.jump and settings.mend then attempt('repair', jump.repair, car) end
-end
-
--- The button "Forget them": the bridges placed on this map are not put back any more
-function M.forget()
-  attempt('placed bridges', placed.forget)
-  sendState()
-end
+-- For Endless Roads: test(x, y) says where no plant and no other thing of a forest may stand, until release()
+function M.keepFree(test) jungle.keepFree(test) end
+function M.release() jungle.release() end
+function M.planting() return jungle.busy end
+-- Is something being changed? Endless Roads waits for the end of it, so that each measures its own frame rate
+function M.working() return change ~= nil or #plantQueue > 0 or jungle.busy end
 
 function M.toggle()
   M.set('enabled', not settings.enabled)
@@ -1250,14 +1027,6 @@ function M.report()
   log('I', TAG, 'ground plants: ' .. (isAutumn() and AUTUMN_MATERIAL or leafy and leafy.material or 'own grass') .. ', jungle: ' .. jungle.planted .. ', old trees taken out: ' .. jungle.taken .. ', tyre tracks: ' .. tracks.prints .. ' prints, ' .. tracks.roads .. ' roads')
   for _, class in ipairs({ 'River', 'WaterBlock', 'WaterPlane' }) do log('I', TAG, class .. ': ' .. #objectsOf(class)) end
   log('I', TAG, 'water with a summer colour: ' .. water.count)
-  local at, info = bridgeSpot(), bridge.info
-  log('I', TAG, 'bridge: ' .. (at and string.format('chosen at %.1f %.1f %.1f, ', at[1], at[2], at[3]) or 'none chosen, ')
-    .. (info and string.format('design %d, %d m, %d arches, %d lamps', settings.bridge, info.length, info.arches, info.lamps) or bridge.problem or 'as it is'))
-  local j = jump.info
-  log('I', TAG, 'jump: ' .. (j and string.format('%d x kind %d, gap %d m, %d km/h, run-up %d m, %d m above the ground, then %d m of hard ground, %d m down, best %s', settings.jumpCount, settings.jump, j.gap, j.speed, j.run, j.high, j.long, j.down, tostring(j.best))
-    or jump.problem or jumpSpot() and 'a place is chosen' or 'none'))
-  log('I', TAG, 'closed road: ' .. (closed.info and string.format('%d m behind the car', closed.info.long) or closed.problem or closedSpot() and 'a place is chosen' or 'none'))
-  log('I', TAG, 'decal road materials with the look of the dirt roads: ' .. counts.decals)
   for _, t in ipairs(jungle.left) do log('I', TAG, 'still standing: ' .. t.count .. ' x ' .. t.name) end
   for _, st in ipairs(steps) do
     log('I', TAG, string.format('%s: %d FPS%s', st.label, st.fps, st.off and ', switched off' or ''))
@@ -1295,34 +1064,14 @@ function M.onPreRender(dtReal)
   end
 end
 
-local keepBroken, jumpBroken, closedBroken = false, false, false
-
 function M.onUpdate(dtReal)
   local now = clock()
   local took = lastFrame and now - lastFrame or 0
   lastFrame = now
   if not listening then listen(dtReal) end
-  local working, loading = #plantQueue > 0 or bridge.busy or closed.busy or jump.busy or jungle.busy, jungle.loading
+  local working, loading = #plantQueue > 0 or jungle.busy, jungle.loading
   if #plantQueue > 0 then
     attempt('plants', flushPlants, PLANTS_PER_FRAME)
-  elseif bridge.busy then
-    local err = bridge.update()
-    if err then
-      lastError = 'bridge: ' .. err
-      log('E', TAG, lastError)
-    end
-  elseif closed.busy then
-    local err = closed.update()
-    if err then
-      lastError = 'closed road: ' .. err
-      log('E', TAG, lastError)
-    end
-  elseif jump.busy and not (jump.waiting and jungle.busy) then
-    local err = jump.update()
-    if err then
-      lastError = 'jump: ' .. err
-      log('E', TAG, lastError)
-    end
   elseif jungle.busy then
     local err = jungle.update()
     if err then
@@ -1334,22 +1083,13 @@ function M.onUpdate(dtReal)
     switchOff(PARTS[#PARTS])
     sendState()
   end
-  if active.bridge and not attempt('bridge lamps', bridge.shine, dtReal) then bridge.darken() end
-  if active.jump and not jumpBroken then jumpBroken = not attempt('jump', jump.watch, dtReal, settings.slow, settings.slowTime, settings.mend) end
-  if active.closed and not closedBroken then closedBroken = not attempt('closed road', closed.watch, dtReal) end
-  if jump.changed or closed.changed then
-    jump.changed, closed.changed = false, false
-    sendState()
-  end
-  if settings.keep and not keepBroken and levelLoaded() then keepBroken = not attempt('placed bridges', placed.update, dtReal) end
-  if placed.changed then
-    placed.changed = false
-    sendState()
-  end
   if change then step(took, working, loading) end
   if startTimer then
     startTimer = startTimer - dtReal
-    if startTimer <= 0 then
+    -- the bridge and the jump of Endless Roads come first, so that no palm grows into them
+    local roads = extensions and extensions.isExtensionLoaded and extensions.isExtensionLoaded('endlessRoads') and extensions.endlessRoads -- asked first, else the game looks for it
+    local wait = roads and startTimer > -PATIENCE and roads.starting and roads.starting()
+    if startTimer <= 0 and not wait then
       startTimer = nil
       sync()
       sendState()
@@ -1357,37 +1097,18 @@ function M.onUpdate(dtReal)
   end
 end
 
-local function putBack()
-  if settings.keep and levelLoaded() then attempt('placed bridges', placed.restore) end
-end
-
 function M.onExtensionLoaded()
   loadSettings()
-  if levelLoaded() then
-    putBack()
-    scheduleStart()
-  end
+  if levelLoaded() then scheduleStart() end
 end
 
-function M.onClientStartMission()
-  putBack() -- first, one of them may be the bridge that gets a new design
-  scheduleStart()
-end
+M.onClientStartMission = scheduleStart
 function M.onVehicleSpawned(id) water.onVehicleSpawned(scenetree.findObjectById(id)) end
-function M.onVehicleResetted(id)
-  local car = be:getPlayerVehicle(0)
-  if car and car:getId() == id then jump.onVehicleReset(car) end
-end
 function M.onClientEndMission()
   revertAll(true)
   terrainQueue, plantQueue, newGrip = {}, {}, false
   survey, leafy, normalFps = nil, nil, nil -- the level's materials go with it
   jungle.onLevelEnd()
-  bridge.onLevelEnd()
-  jump.onLevelEnd()
-  closed.onLevelEnd()
-  jumpBroken, closedBroken = false, false
-  placed.forgetLevel()
 end
 function M.onExtensionUnloaded()
   stopListening()
@@ -1409,10 +1130,6 @@ end
 -- The world editor must never save our textures into the map
 function M.onEditorBeforeSaveLevel()
   revertAll(true)
-  if settings.keep then attempt('placed bridges', placed.refresh, true) end
-end
-function M.onEditorDeactivated()
-  if settings.keep and levelLoaded() then attempt('placed bridges', placed.refresh, false) end
 end
 M.onEditorAfterSaveLevel = scheduleStart
 

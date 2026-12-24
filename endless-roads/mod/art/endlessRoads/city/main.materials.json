@@ -1,0 +1,128 @@
+{
+  "endlessRoads_city_glass": {
+    "class": "Material",
+    "name": "endlessRoads_city_glass",
+    "mapTo": "endlessRoads_city_glass",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.22,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_glass_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_brick": {
+    "class": "Material",
+    "name": "endlessRoads_city_brick",
+    "mapTo": "endlessRoads_city_brick",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_brick_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_stone": {
+    "class": "Material",
+    "name": "endlessRoads_city_stone",
+    "mapTo": "endlessRoads_city_stone",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.85,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_stone_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_panel": {
+    "class": "Material",
+    "name": "endlessRoads_city_panel",
+    "mapTo": "endlessRoads_city_panel",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_panel_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_shops": {
+    "class": "Material",
+    "name": "endlessRoads_city_shops",
+    "mapTo": "endlessRoads_city_shops",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_shops_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_road": {
+    "class": "Material",
+    "name": "endlessRoads_city_road",
+    "mapTo": "endlessRoads_city_road",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.82,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_road_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "ASPHALT",
+    "groundType": "ASPHALT"
+  },
+  "endlessRoads_city_walk": {
+    "class": "Material",
+    "name": "endlessRoads_city_walk",
+    "mapTo": "endlessRoads_city_walk",
+    "version": 1.5,
+    "Stages": [
+      {
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0,
+        "baseColorMap": "/art/endlessRoads/city/es_city_walk_b.color.png"
+      },
+      {},
+      {},
+      {}
+    ],
+    "annotation": "BUILDINGS",
+    "groundType": "ASPHALT"
+  }
+}

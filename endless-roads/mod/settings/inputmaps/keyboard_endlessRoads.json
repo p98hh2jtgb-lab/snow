@@ -1,0 +1,5 @@
+{
+  "bindings": [
+    {"control": "numpad6", "action": "endlessRoads_panel"}
+  ]
+}
