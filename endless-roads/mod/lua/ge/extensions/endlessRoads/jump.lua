@@ -888,6 +888,7 @@ function M.watch(dtReal, dt, level, seconds, mends)
   end
   local car = be:getPlayerVehicle(0)
   if not car then return end
+  course.finish(p, car)
   local pos = car:getPosition()
   local s, q = where(p, pos)
   local z = roadAt(p.run, s)
@@ -1019,6 +1020,7 @@ end
 -- at: { x, y, z, tx, ty }, a place and the way ahead. what: 1 trains, 2 lorries. fire: with the ring. track: a number in TRACKS. The work is left to update()
 function M.start(at, what, count, fire, track)
   clear()
+  course.reset()
   M.info, M.problem, M.busy, M.waiting = nil, nil, true, false
   job = coroutine.create(function()
     for name, file in pairs(FILES) do

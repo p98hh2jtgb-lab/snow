@@ -1637,6 +1637,25 @@ class ModTest(unittest.TestCase):
         self.rest(g)
         self.assertEqual((self.covers(), g.errors()), ({}, ''))
 
+    def test_the_finish_is_said_once(self):
+        """FINISH comes when the car is down past the end of the way, once, and again after a new jump"""
+        g = self.start()
+        self.lua.execute("""
+          said = {}
+          guihooks.trigger = function(name, data) if name == 'EndlessRoadsFinish' then said[#said + 1] = data.text end end
+          local course = require('ge/extensions/endlessRoads/course')
+          local p = { x = 0, y = 0, tx = 1, ty = 0, first = 10, long = 100, ends = true, surface = function() return 5 end }
+          local function car(s, z) return { getPosition = function() return vec3(s, 0, z) end } end
+          assert(not course.finish(p, car(50, 5)))      -- still on the way
+          assert(not course.finish(p, car(111, 20)))    -- in the air
+          assert(not course.finish({ x = 0, y = 0, tx = 1, ty = 0, first = 10, long = 100, ends = false, surface = p.surface }, car(111, 5)))
+          assert(course.finish(p, car(111, 5)))         -- down, past the end
+          assert(not course.finish(p, car(112, 5)))     -- only once
+          course.reset()
+          assert(course.finish(p, car(111, 5)))
+          assert(#said == 2 and said[1] == 'FINISH')
+        """)
+
     def test_grass_and_a_land(self):
         """Nothing grows on a land, whatever is clicked, and all comes back as it was"""
         g = self.drive(begin=False)

@@ -390,4 +390,21 @@ function M.build(shapes, p, at, ground, mat, alive)
   shapes.emit(true)
 end
 
+-- The finish: the car has come down to the ground and is past the last metre of the way. Says FINISH once, until M.reset()
+local finished = false
+function M.reset() finished = false end
+
+-- p: the plan of the jump, car: the player's car. Returns true the first time it is so
+function M.finish(p, car)
+  if finished or not p or not p.ends or not car then return false end
+  local pos = car:getPosition()
+  local s = (pos.x - p.x) * p.tx + (pos.y - p.y) * p.ty
+  local d = s - p.first
+  if d < p.long - 1.5 or d > p.long + 30 then return false end
+  if pos.z - p.surface(min(d, p.long), 0) > 4 then return false end -- still in the air
+  finished = true
+  guihooks.trigger('EndlessRoadsFinish', { text = 'FINISH' })
+  return true
+end
+
 return M

@@ -98,6 +98,7 @@ angular.module('beamng.apps').directive('endlessRoads', [function () {
         far.show('endless-jump' + (jump.landed ? '' : ' crash'), [text('b', jump.metres + ' M'),
           text('span', (jump.landed ? (jump.record ? 'New record' : 'Landed') : 'Crash') + ', ' + jump.speed + ' km/h')], 5000)
       })
+      scope.$on('EndlessRoadsFinish', function () { far.show('endless-finish', [text('b', 'FINISH')], 4000) })
       scope.$on('$destroy', function () { far.wipe() })
       bngApi.engineLua('extensions.endlessRoads.requestState()')
     }

@@ -65,6 +65,8 @@ One drive is kept for each map, in `settings/endlessRoads_scenes.json`.
 
 The page **Info** has the frame rate after each part, measured once. A part that takes the game below 30 FPS and below 60 % of what it had before is switched off again (**Protect my FPS**). **Find it** hides one thing after the other for a moment (track, trains, road, lava, cannons, bridge, land, smoke, trees, grass) and lists the frame rate without each, the dearest first; nothing is built or deleted. **Smoke** switches off all smoke of the mod.
 
+**FINISH** is shown on the screen once when the car comes down to the ground past the end of the big jump.
+
 **Grass** (page Info) makes the square round the camera smaller in which the game grows plants, for the `GroundCover` objects of the map and of Endless Summer: Light 32 m, Lightest 22 m, Full as it was. As much grows on each square metre as before, so near the car it looks the same. The cost goes with the area: Endless Summer grows it up to 45, 55 or 70 m, so Light leaves 51, 34 or 21 % of the plants. The files of Endless Summer are not changed, and all of it comes back when this mod is switched off. For more, run `extensions.endlessRoads.report()` in the console (GE Lua). It writes what the mod sees on this map to `beamng.log`.
 
 ## Development
