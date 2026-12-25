@@ -1637,6 +1637,32 @@ class ModTest(unittest.TestCase):
         self.rest(g)
         self.assertEqual((self.covers(), g.errors()), ({}, ''))
 
+    def test_the_sky_road_plan(self):
+        """The straight road over lava: ten challenges one after the other, the finish at the end, the levels change only the balls"""
+        self.start()
+        self.lua.execute("""
+          local sky = require('ge/extensions/endlessRoads/sky')
+          local course = require('ge/extensions/endlessRoads/course')
+          assert(#sky.CHALLENGES == 10 and #sky.LEVELS == 3)
+          local p = sky.plan(1)
+          assert(p.challenges == 10 and p.ends and p.first == 0)
+          assert(p.long == p.plain + 10 * course.PART + 40 and p.finish == p.long - 20)
+          local bad = 0
+          for d = 0, p.long, 0.5 do
+            local z = p.surface(d, 0)
+            if z ~= z or math.abs(z) > 50 then bad = bad + 1 end
+          end
+          assert(bad == 0)
+          -- each challenge is different from the flat road before it
+          for k = 0, 9 do
+            local d = p.plain + k * course.PART + 20
+            assert(math.abs(p.surface(d, 0)) > 0.01 or k == 0, 'flat at challenge ' .. k)
+          end
+          assert(math.abs(p.surface(p.plain - 5, 0)) < 0.01)  -- the flat part before the challenges
+          assert(sky.plan(2).speed > sky.plan(1).speed and sky.plan(3).speed > sky.plan(2).speed)
+          assert(sky.plan(2).long == p.long)  -- the same way for every level
+        """)
+
     def test_the_finish_is_said_once(self):
         """FINISH comes when the car is down past the end of the way, once, and again after a new jump"""
         g = self.start()

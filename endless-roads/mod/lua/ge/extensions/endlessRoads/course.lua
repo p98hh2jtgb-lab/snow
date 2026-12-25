@@ -24,6 +24,7 @@ local THICK = 3             -- metres, there
 local TARMAC = 8            -- metres of the picture of the asphalt
 local KINDS = { 'waves', 'cannons', 'twist', 'humps', 'cannons', 'slant', 'twist', 'waves', 'cannons', 'ripples', 'humps', 'slant' }
 M.WIDE = WIDE
+M.PART = PART
 
 -- Metres where the car comes down, more behind a wide gap: it is faster there and flies further than it must
 function M.plain(gap) return max(44, 22 + 0.55 * gap) end
@@ -39,12 +40,13 @@ function M.half(d) return NARROW + (WIDE - NARROW) * smooth((d - 24) / 30) end
 
 -- line(d): the height of the way down, `d` metres behind its start. long: metres of it. plain: see above. ends: it comes to the ground there, so it gets level across.
 -- Returns surface(d, q), the height q metres to the left of the middle
-function M.shape(line, long, ends, plain)
+function M.shape(line, long, ends, plain, kinds)
+  kinds = kinds or KINDS
   local function part(d) -- which kind, how far into it in metres, how much of it
     local i = floor((d - plain) / PART)
     if i < 0 then return nil, 0, 0 end
     local t = d - plain - i * PART
-    return KINDS[i % #KINDS + 1], t, smooth(t / 6) * smooth((PART - t) / 6) * smooth((long - 10 - d) / 12) * (0.85 + 0.35 * min(1, d / 300))
+    return kinds[i % #kinds + 1], t, smooth(t / 6) * smooth((PART - t) / 6) * smooth((long - 10 - d) / 12) * (0.85 + 0.35 * min(1, d / 300))
   end
   return function(d, q)
     local tail = ends and smooth((long - d) / 9) or 1
