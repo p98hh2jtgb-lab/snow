@@ -1,0 +1,10 @@
+{
+  "domElement": "<three-roads></three-roads>",
+  "name": "Three Roads",
+  "types": ["ui.apps.categories.utility"],
+  "description": "Three levels of one track — Easy, Normal and Hard. The car runs up, jumps the gap and crosses the finish line, while a beach ball, a wrecking ball or a boulder comes after it",
+  "css": {"left": "320px", "top": "120px", "width": "290px", "height": "580px"},
+  "author": "p98hh2jtgb-lab",
+  "version": "1.0.0",
+  "directive": "threeRoads"
+}

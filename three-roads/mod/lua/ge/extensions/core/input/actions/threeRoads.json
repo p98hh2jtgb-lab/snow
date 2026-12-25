@@ -1,0 +1,5 @@
+{
+  "threeRoads_toggle": {"cat": "gameplay", "order": 96, "ctx": "tlua", "onDown": "extensions.threeRoads.toggle()", "title": "Three Roads on/off", "desc": "Builds the track that is chosen, or takes it away"},
+  "threeRoads_panel": {"cat": "gameplay", "order": 97, "ctx": "tlua", "actionMap": "ThreeRoads", "onDown": "extensions.threeRoads.panel()", "title": "Three Roads: show/hide the panel", "desc": "Takes the panel off the screen, or brings it back"},
+  "threeRoads_start": {"cat": "gameplay", "order": 98, "ctx": "tlua", "onDown": "extensions.threeRoads.toStart()", "title": "Three Roads: car back to the start", "desc": "Brings the car back to the start line of the track"}
+}

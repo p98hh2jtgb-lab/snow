@@ -1,0 +1,97 @@
+<div class="three-roads" ng-class="{gone: hidden}">
+  <style>
+    .three-roads { --accent: #4fd18b; --ink: #06231a; box-sizing: border-box; display: flex; width: 100%; height: 100%; color: #f3f5f0; font: 13px/1.35 "Open Sans", "Segoe UI", sans-serif; }
+    .three-roads.gone { display: none !important; }
+    .three-roads *, .three-roads *::before { box-sizing: border-box; }
+    .three-roads svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .three-roads .card { display: flex; flex-direction: column; align-self: flex-start; width: 100%; max-height: 100%; overflow: hidden; background: linear-gradient(170deg, rgba(22, 32, 28, 0.94), rgba(11, 15, 14, 0.94)); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; }
+    .three-roads button { margin: 0; padding: 0; border: 0; color: inherit; background: none; font: inherit; cursor: pointer; }
+    .three-roads button:focus-visible, .three-roads label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    .three-roads .head { display: flex; align-items: center; gap: 9px; padding: 11px 12px 9px; }
+    .three-roads .badge { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--ink); background: var(--accent); }
+    .three-roads .name { flex: 1; min-width: 0; }
+    .three-roads .name b { display: block; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .three-roads .name span { display: block; font-size: 11px; opacity: 0.65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .three-roads .busy { height: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.08); }
+    .three-roads .busy i { display: block; width: 35%; height: 100%; background: var(--accent); animation: tr-run 1.1s linear infinite; }
+    @keyframes tr-run { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+    .three-roads .page { flex: 1 1 auto; min-height: 0; padding: 4px 12px 12px; overflow-y: auto; }
+    .three-roads h4 { margin: 12px 0 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: inherit; opacity: 0.6; }
+    .three-roads .page > :first-child > h4:first-child, .three-roads .page > h4:first-child { margin-top: 6px; }
+    .three-roads .note { margin: 6px 0 0; font-size: 11.5px; opacity: 0.72; }
+    .three-roads .bad { margin: 0 0 8px; padding: 7px 9px; border-radius: 9px; font-size: 12px; color: #ffd0c4; background: rgba(255, 92, 60, 0.18); word-break: break-word; }
+
+    .three-roads label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 31px; margin: 0; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+    .three-roads input { flex: none; appearance: none; -webkit-appearance: none; position: relative; width: 34px; height: 20px; margin: 0; border: 0; border-radius: 10px; outline: none; background: rgba(255, 255, 255, 0.2); cursor: pointer; transition: background 0.15s; }
+    .three-roads input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+    .three-roads input:checked { background: var(--accent); }
+    .three-roads input:checked::before { transform: translateX(14px); background: var(--ink); }
+
+    .three-roads .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .three-roads .grid button { position: relative; overflow: hidden; border-radius: 10px; text-align: left; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+    .three-roads .grid button:hover { background: rgba(255, 255, 255, 0.16); }
+    .three-roads .grid button::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: 10px; pointer-events: none; }
+    .three-roads .grid button.on::after { box-shadow: inset 0 0 0 2px var(--accent); }
+    .three-roads .grid .pic { display: block; width: 100%; height: 46px; background-position: center; background-size: cover; }
+    .three-roads .grid .cap { display: block; padding: 4px 8px 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .three-roads .grid .on .cap { font-weight: 700; color: var(--accent); }
+
+    .three-roads .pair { display: flex; gap: 7px; margin-top: 10px; }
+    .three-roads .wide { width: 100%; min-height: 32px; border-radius: 10px; background: rgba(255, 255, 255, 0.1); }
+    .three-roads .wide:hover { background: rgba(255, 255, 255, 0.2); }
+    .three-roads .main { font-weight: 700; color: var(--ink); background: var(--accent); }
+    .three-roads .main:hover { background: var(--accent); filter: brightness(1.12); }
+    .three-roads .wide:disabled { opacity: 0.45; cursor: default; }
+    .three-roads .steps div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
+    .three-roads .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 12px; }
+    .three-roads .key { flex: none; padding: 3px 5px 2px; border-radius: 8px; font-size: 9.5px; line-height: 1.2; white-space: nowrap; background: rgba(255, 255, 255, 0.1); }
+
+    .three-jump { position: fixed; z-index: 1000; top: 16%; left: 0; right: 0; pointer-events: none; text-align: center; color: #fff; text-shadow: 0 3px 0 #06231a, 0 0 26px rgba(0, 0, 0, 0.65); font-family: "Open Sans", "Segoe UI", sans-serif; animation: tr-pop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1); }
+    .three-jump b { display: block; font-size: 15vh; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+    .three-jump span { display: block; margin-top: 0.5vh; font-size: 4vh; font-weight: 700; color: #8dffc4; }
+    .three-jump.crash span { color: #ff8a66; }
+    @keyframes tr-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
+  </style>
+
+  <div class="card">
+    <div class="head">
+      <div class="badge"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 3.5L16 11H5"/></svg></div>
+      <div class="name"><b>Three Roads</b><span>{{ status() }}</span></div>
+      <button ng-click="hide()" title="Hide the panel (numpad 7)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="busy" ng-if="s && s.busy"><i></i></div>
+
+    <div class="page" ng-if="s">
+      <label><span>Build the track</span><input type="checkbox" ng-checked="s.enabled" ng-click="set('enabled', !s.enabled)"></label>
+
+      <h4>Level</h4>
+      <div class="bad" ng-if="s.problem">{{ s.problem }}</div>
+      <div class="grid">
+        <button ng-repeat="l in levels" ng-class="{on: s.level === l.id}" ng-click="set('level', l.id)"><span class="pic" ng-style="l.style"></span><span class="cap">{{ l.name }}</span></button>
+      </div>
+
+      <div class="pair">
+        <button class="wide main" ng-click="run('buildHere')" ng-disabled="!s.enabled || s.busy">{{ s.busy ? 'Building…' : 'Build here' }}</button>
+        <button class="wide" ng-click="run('toStart')" ng-disabled="!s.info">Car to the start</button>
+      </div>
+
+      <div class="steps" ng-if="s.info">
+        <h4>The track</h4>
+        <div><span>Gap to jump</span><span>{{ s.info.gap }} m</span></div>
+        <div><span>Speed you need</span><span>{{ s.info.speed }} km/h</span></div>
+        <div><span>Run-up</span><span>{{ s.info.run }} m</span></div>
+        <div><span>Landing to the finish</span><span>{{ s.info.long }} m</span></div>
+        <div><span>What follows you</span><span>{{ chaser[s.info.chaser] || '—' }}</span></div>
+        <div ng-if="s.info.best"><span>Longest jump so far</span><span>{{ s.info.best }} m</span></div>
+      </div>
+
+      <p class="note" ng-if="!s.enabled">The track is off. Switch it on, then press Build here.</p>
+      <p class="note" ng-if="s.enabled && !s.info && !s.busy">Stop the car where the start should be, with its nose to where the track should go, then press Build here.</p>
+      <p class="note" ng-if="s.enabled && s.info && !s.busy">The start is behind the car now. Drive up the ramp, jump the gap and cross the finish line — whatever follows you is right behind.</p>
+      <div class="bad" ng-if="s.error">{{ s.error }}</div>
+      <div class="row"><span>Version {{ s.version }}</span><span class="key">numpad 7</span></div>
+    </div>
+  </div>
+</div>

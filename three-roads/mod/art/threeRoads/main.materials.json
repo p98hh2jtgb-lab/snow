@@ -1,0 +1,158 @@
+{
+  "threeRoads_track_road": {
+    "class": "Material",
+    "name": "threeRoads_track_road",
+    "mapTo": "threeRoads_track_road",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_road_b.color.png", "normalMap": "/art/threeRoads/es_jump_road_nm.normal.png", "roughnessFactor": 0.86, "metallicFactor": 0 },
+      {}, {}, {}
+    ],
+    "annotation": "ASPHALT",
+    "groundType": "ASPHALT"
+  },
+  "threeRoads_track_line": {
+    "class": "Material",
+    "name": "threeRoads_track_line",
+    "mapTo": "threeRoads_track_line",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_road_b.color.png", "normalMap": "/art/threeRoads/es_jump_road_nm.normal.png", "roughnessFactor": 0.86, "metallicFactor": 0 },
+      {}, {}, {}
+    ],
+    "annotation": "ASPHALT",
+    "groundType": "ASPHALT"
+  },
+  "threeRoads_track_kerb": {
+    "class": "Material",
+    "name": "threeRoads_track_kerb",
+    "mapTo": "threeRoads_track_kerb",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_kerb_b.color.png", "roughnessFactor": 0.9, "metallicFactor": 0 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_rail": {
+    "class": "Material",
+    "name": "threeRoads_track_rail",
+    "mapTo": "threeRoads_track_rail",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.6, 0.62, 0.65, 1], "metallicFactor": 0.75, "roughnessFactor": 0.35 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_concrete": {
+    "class": "Material",
+    "name": "threeRoads_track_concrete",
+    "mapTo": "threeRoads_track_concrete",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_concrete_b.color.png", "roughnessFactor": 0.9, "metallicFactor": 0 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_dirt": {
+    "class": "Material",
+    "name": "threeRoads_track_dirt",
+    "mapTo": "threeRoads_track_dirt",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_dirt_b.color.png", "normalMap": "/art/threeRoads/es_jump_dirt_nm.normal.png", "roughnessFactor": 0.95, "metallicFactor": 0 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_rock": {
+    "class": "Material",
+    "name": "threeRoads_track_rock",
+    "mapTo": "threeRoads_track_rock",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_rock_b.color.png", "normalMap": "/art/threeRoads/es_jump_rock_nm.normal.png", "roughnessFactor": 0.95, "metallicFactor": 0 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_signs": {
+    "class": "Material",
+    "name": "threeRoads_track_signs",
+    "mapTo": "threeRoads_track_signs",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_jump_signs_b.color.png", "roughnessFactor": 0.7, "metallicFactor": 0.1 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_race": {
+    "class": "Material",
+    "name": "threeRoads_track_race",
+    "mapTo": "threeRoads_track_race",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/es_bridge_race_b.color.png", "roughnessFactor": 0.84, "metallicFactor": 0 },
+      {}, {}, {}
+    ],
+    "annotation": "ASPHALT",
+    "groundType": "ASPHALT"
+  },
+  "threeRoads_track_white": {
+    "class": "Material",
+    "name": "threeRoads_track_white",
+    "mapTo": "threeRoads_track_white",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.78, 0.77, 0.73, 1], "metallicFactor": 0, "roughnessFactor": 0.6 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_red": {
+    "class": "Material",
+    "name": "threeRoads_track_red",
+    "mapTo": "threeRoads_track_red",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.44, 0.03, 0.018, 1], "metallicFactor": 0, "roughnessFactor": 0.6 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_lamp": {
+    "class": "Material",
+    "name": "threeRoads_track_lamp",
+    "mapTo": "threeRoads_track_lamp",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.3, 0.3, 0.3, 1], "metallicFactor": 0.6, "roughnessFactor": 0.4, "emissiveFactor": [6, 5.7, 5.4, 1] },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_ball": {
+    "class": "Material",
+    "name": "threeRoads_track_ball",
+    "mapTo": "threeRoads_track_ball",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorMap": "/art/threeRoads/threeRoads_ball_b.color.png", "roughnessFactor": 0.55, "metallicFactor": 0 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_iron": {
+    "class": "Material",
+    "name": "threeRoads_track_iron",
+    "mapTo": "threeRoads_track_iron",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.035, 0.037, 0.04, 1], "metallicFactor": 0.75, "roughnessFactor": 0.55 },
+      {}, {}, {}
+    ]
+  },
+  "threeRoads_track_hazard": {
+    "class": "Material",
+    "name": "threeRoads_track_hazard",
+    "mapTo": "threeRoads_track_hazard",
+    "version": 1.5,
+    "Stages": [
+      { "baseColorFactor": [0.02, 0.02, 0.02, 1], "metallicFactor": 0.2, "roughnessFactor": 0.8 },
+      {}, {}, {}
+    ]
+  }
+}

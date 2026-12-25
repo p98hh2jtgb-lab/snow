@@ -1,0 +1,5 @@
+{
+  "bindings": [
+    {"control": "numpad7", "action": "threeRoads_panel"}
+  ]
+}
